@@ -50,6 +50,13 @@
       "when": 1788917089329,
       "tag": "0006_post_thickness",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795952602956,
+      "tag": "0007_invites",
+      "breakpoints": true
     }
   ]
 }

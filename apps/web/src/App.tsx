@@ -32,6 +32,17 @@ import {
 import { clearDrafts, loadDrafts, saveDrafts } from "./draft";
 import { arrivalAt, isComposePath, readHandover } from "./handover";
 import { HeatmapSection } from "./Heatmap";
+import { inviteLink, isInvitePath, readInviteToken, SELF_HOST_URL } from "./invite";
+import {
+  createInvite,
+  deleteGarden,
+  listGardens,
+  listInvites,
+  revokeInvite,
+  type CreatedInvite,
+  type GardenSummary,
+  type InviteSummary,
+} from "./invites-api";
 import { KIND_LABELS, parseKind, type PostKind } from "./kind";
 import { Markdown } from "./markdown";
 import {
@@ -96,9 +107,20 @@ export function App() {
     );
   }
   if (auth.state.status === "anonymous") {
+    const { pathname, hash } = window.location;
+    // An 招待 (ADR-0011): its own page, which makes a new 庭 — never the
+    // registration token's door, which belongs to the 管理人.
+    if (isInvitePath(pathname)) {
+      return (
+        <InviteView
+          token={readInviteToken(hash)}
+          onRegister={auth.registerWithInvite}
+          onLogin={auth.login}
+        />
+      );
+    }
     // A link that hands a 苔片 over (ADR-0009) waits in the address bar through
     // the login — passkeys never leave the page — and opens once authed.
-    const { pathname, hash } = window.location;
     return (
       <AnonymousView
         handing={isComposePath(pathname) && readHandover(hash) !== null}
@@ -225,6 +247,127 @@ function AnonymousView(props: {
   );
 }
 
+/**
+ * The page an 招待 opens (ADR-0011): what the 招かれた人 should know before
+ * they write — the 管理人 can read their 本文, a lost set of passkeys is a lost
+ * 庭, and a 苔むす of their own is the place for what matters — then the form
+ * that makes their 庭. Someone whose 庭 already exists logs in instead; the 招待
+ * stays unused (AuthedView says so).
+ */
+function InviteView(props: {
+  /** Null when the fragment carries no token we could have made. */
+  token: string | null;
+  onRegister: (input: { displayName: string; inviteToken: string; deviceName?: string }) => Promise<void>;
+  onLogin: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(describeAuthError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const { token } = props;
+  return (
+    <main className="shell">
+      <header className="hero">
+        <h1>苔むす</h1>
+        <p className="quiet">ことばを積んで、苔を育てる。</p>
+      </header>
+
+      {!supportsPasskeys() && (
+        <p role="alert" className="error">
+          このブラウザはパスキーに対応していません。
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+
+      <section className="panel invite" aria-labelledby="invite-title">
+        <h2 id="invite-title">招待されています</h2>
+        {token === null ? (
+          <p role="alert" className="error">
+            この招待リンクは途中で切れているようです。届いたリンクをそのまま開くか、管理人に新しいリンクを頼んでください。
+          </p>
+        ) : (
+          <>
+            <p>
+              この苔むすに、あなたの庭を 1 つ作れます。ほかの人の庭は見えず、あなたの庭もほかの人からは見えません。
+            </p>
+            <ul className="invite-notes">
+              <li>この苔むすの管理人は、仕組み上、あなたの庭の本文を読める立場にあります。</li>
+              <li>パスキーを全部なくすと庭に戻れません。設定から 2 台目の端末も登録しておくと安心です。</li>
+              <li>庭は設定からいつでも消せます。</li>
+              <li>
+                大事な記録は、自分の苔むすを立てて書くのがおすすめです（
+                <a href={SELF_HOST_URL} target="_blank" rel="noopener noreferrer">
+                  セルフホストの手順
+                </a>
+                ）。
+              </li>
+            </ul>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const fd = new FormData(e.currentTarget);
+                const deviceName = String(fd.get("deviceName") ?? "").trim();
+                void run(() =>
+                  props.onRegister({
+                    displayName: String(fd.get("displayName") ?? "").trim(),
+                    inviteToken: token,
+                    ...(deviceName ? { deviceName } : {}),
+                  }),
+                );
+              }}
+            >
+              <div className="field">
+                <label htmlFor="displayName">表示名</label>
+                <input
+                  id="displayName"
+                  name="displayName"
+                  required
+                  maxLength={64}
+                  autoComplete="nickname"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="deviceName">この端末の名前（任意）</label>
+                <input
+                  id="deviceName"
+                  name="deviceName"
+                  maxLength={64}
+                  placeholder="MacBook / iPhone など"
+                />
+              </div>
+              <button type="submit" className="primary" disabled={busy}>
+                パスキーを作って庭をつくる
+              </button>
+            </form>
+          </>
+        )}
+      </section>
+
+      <p className="quiet invite-login">
+        すでに庭がある人は
+        <button type="button" disabled={busy} onClick={() => void run(props.onLogin)}>
+          パスキーでログイン
+        </button>
+      </p>
+    </main>
+  );
+}
+
 function AuthedView(props: {
   user: AuthUser;
   onLogout: () => Promise<void>;
@@ -256,6 +399,17 @@ function AuthedView(props: {
   // finds / and does nothing.
   useEffect(() => {
     const { pathname, hash } = window.location;
+    // An 招待 opened while logged in (ADR-0011) stays unused: a 庭 is made
+    // logged out, so that the one the session belongs to never changes hands.
+    // A fresh registration through it never lands here — useAuth leaves the
+    // link first.
+    if (isInvitePath(pathname)) {
+      window.history.replaceState(null, "", "/");
+      setNotice({
+        text: "ログイン中なので招待リンクは使いませんでした。別の人が使うときは、ログアウトしてから開いてください。",
+      });
+      return;
+    }
     const arrival = arrivalAt(pathname, hash, loadDrafts());
     if (arrival === null) return;
     window.history.replaceState(null, "", "/");
@@ -342,10 +496,32 @@ function AuthedView(props: {
         <summary>パスキー（端末）</summary>
         <DevicesSection />
       </details>
-      <details className="panel">
-        <summary>API トークン（PAT）</summary>
-        <TokensSection />
-      </details>
+      {/* What a 庭 can do depends on whose it is (ADR-0011): the 管理人's alone
+          makes 招待 and PATs; a 招かれた庭 can leave. */}
+      {props.user.operator ? (
+        <>
+          <details className="panel">
+            <summary>招待（知り合いの庭）</summary>
+            <InvitesSection />
+          </details>
+          <details className="panel">
+            <summary>API トークン（PAT）</summary>
+            <TokensSection />
+          </details>
+        </>
+      ) : (
+        <details className="panel">
+          <summary>この庭を消す</summary>
+          <LeaveSection
+            gardenId={props.user.id}
+            onLeft={() => {
+              // Nothing of a 庭 that is gone stays on the machine.
+              clearDrafts();
+              props.onSessionLost();
+            }}
+          />
+        </details>
+      )}
     </main>
   );
 }
@@ -1523,6 +1699,229 @@ function TokensSection() {
           onClose={(confirmed) => {
             setRevoking(null);
             if (confirmed) void run(() => revokeToken(revoking.id));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * 招待 (ADR-0011), in the 管理人's 庭 only: make a link to hand over (shown
+ * once, like a PAT), take back one not yet used, and see — and delete — the
+ * 招かれた庭 the links made.
+ */
+function InvitesSection() {
+  const [invites, setInvites] = useState<InviteSummary[] | null>(null);
+  const [gardens, setGardens] = useState<GardenSummary[] | null>(null);
+  const [created, setCreated] = useState<CreatedInvite | null>(null);
+  // What waits in a confirm dialog, which is mounted only then.
+  const [revoking, setRevoking] = useState<InviteSummary | null>(null);
+  const [removing, setRemoving] = useState<GardenSummary | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const [nextInvites, nextGardens] = await Promise.all([listInvites(), listGardens()]);
+      setInvites(nextInvites);
+      setGardens(nextGardens);
+    } catch (e) {
+      setError(describeApiError(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const run = async (fn: () => Promise<unknown>): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await reload();
+      return true;
+    } catch (e) {
+      setError(describeApiError(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const link = created === null ? null : inviteLink(window.location.origin, created.token);
+  const copy = async () => {
+    if (link === null) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+    } catch {
+      // クリップボードが使えない環境では <code> の user-select: all が受け皿。
+    }
+  };
+
+  return (
+    <>
+      <p className="hint">
+        知り合いに渡す、庭を 1 つ作れる使い捨てのリンク。7 日で切れ、使うか取り消すと消える。招かれた庭からはほかの庭が見えず、招待と
+        API トークンは作れない。管理人は仕組み上、招かれた庭の本文も読める立場にある（招待の画面で知らせている）。
+      </p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="panel-action"
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            setCopied(false);
+            setCreated(await createInvite());
+          })
+        }
+      >
+        招待リンクを作る
+      </button>
+      {created && link && (
+        <div role="status" className="token-once">
+          <strong>招待リンクを作りました。表示はこの一度きりです。</strong>
+          <code>{link}</code>
+          <div className="token-once-actions">
+            <button type="button" onClick={() => void copy()}>
+              {copied ? "コピーしました" : "コピー"}
+            </button>
+            <span className="hint">
+              期限 {fmtDate(created.expiresAt)}。渡したら閉じてよい。届かなかったら取り消して作り直す。
+            </span>
+          </div>
+        </div>
+      )}
+      <h3 className="panel-sub">まだ使われていない招待</h3>
+      {invites === null ? (
+        <p className="quiet">…</p>
+      ) : invites.length === 0 ? (
+        <p className="quiet">ありません。</p>
+      ) : (
+        <ul className="tokens invites">
+          {invites.map((i) => (
+            <li key={i.id}>
+              <p className="hint">
+                作成 {fmtDate(i.createdAt)} ／ 期限 {fmtDate(i.expiresAt)}
+              </p>
+              <button type="button" disabled={busy} onClick={() => setRevoking(i)}>
+                取り消す
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3 className="panel-sub">招いた庭</h3>
+      {gardens === null ? (
+        <p className="quiet">…</p>
+      ) : gardens.length === 0 ? (
+        <p className="quiet">まだありません。</p>
+      ) : (
+        <ul className="tokens gardens">
+          {gardens.map((g) => (
+            <li key={g.id}>
+              <div>
+                <strong>{g.displayName}</strong>
+              </div>
+              <p className="hint">招いた日 {fmtDate(g.invitedAt)}</p>
+              <button type="button" disabled={busy} onClick={() => setRemoving(g)}>
+                庭を消す
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {revoking !== null && (
+        <ConfirmDialog
+          labelId="confirm-revoke-invite"
+          message={
+            <>
+              <strong>この招待を取り消します。</strong>
+              リンクを開いても、もう庭は作れません。
+            </>
+          }
+          action="取り消す"
+          onClose={(confirmed) => {
+            setRevoking(null);
+            if (!confirmed) return;
+            if (created?.id === revoking.id) setCreated(null);
+            void run(() => revokeInvite(revoking.id));
+          }}
+        />
+      )}
+      {removing !== null && (
+        <ConfirmDialog
+          labelId="confirm-remove-garden"
+          message={
+            <>
+              <strong>「{removing.displayName}」の庭を消します。</strong>
+              苔片・石・パスキーがすべて消え、元に戻せません。
+            </>
+          }
+          action="庭を消す"
+          onClose={(confirmed) => {
+            setRemoving(null);
+            if (confirmed) void run(() => deleteGarden(removing.id));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A 招かれた庭's way out (ADR-0011): the 庭 and everything in it go, the
+ * session with them, and the page returns to the login screen.
+ */
+function LeaveSection(props: { gardenId: string; onLeft: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <p className="hint">
+        この庭を苔むすから消します。苔片・石・パスキーがすべて消え、元に戻せません。管理人のバックアップからも、保持期間が過ぎると消えます。
+      </p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="danger panel-action"
+        disabled={busy}
+        onClick={() => setAsking(true)}
+      >
+        この庭を消す
+      </button>
+      {asking && (
+        <ConfirmDialog
+          labelId="confirm-leave"
+          message={
+            <>
+              <strong>この庭を消します。</strong>
+              苔片・石・パスキーがすべて消え、元に戻せません。
+            </>
+          }
+          action="消す"
+          onClose={(confirmed) => {
+            setAsking(false);
+            if (!confirmed) return;
+            setBusy(true);
+            setError(null);
+            deleteGarden(props.gardenId).then(props.onLeft, (e: unknown) => {
+              setError(describeApiError(e));
+              setBusy(false);
+            });
           }}
         />
       )}

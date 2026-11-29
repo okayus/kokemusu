@@ -18,11 +18,14 @@ const AUD = "kokemusu:challenge";
 export type ChallengeState =
   | { kind: "authentication" }
   | { kind: "add-credential"; uid: string }
-  // Token-gated registration. `uid` is decided at begin — the existing user's
-  // id when the single `user` row already exists (all-passkeys-lost recovery,
+  // Token-gated registration — the 管理人's door. `uid` is decided at begin —
+  // the 管理人's 庭 when it already exists (all-passkeys-lost recovery, a
   // future RP_ID change), a fresh UUID only on first-ever registration — so a
   // retried verify can never mint a second user id.
-  | { kind: "initial"; uid: string; displayName: string };
+  | { kind: "initial"; uid: string; displayName: string }
+  // 招待-gated registration (ADR-0011): always a new 庭. `inviteId` is the row
+  // begin found live; verify consumes it in the same batch that makes the 庭.
+  | { kind: "invite"; uid: string; displayName: string; inviteId: string };
 
 type Payload = { challenge: string; state: ChallengeState; aud: typeof AUD; exp: number };
 

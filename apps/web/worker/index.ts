@@ -6,6 +6,8 @@ import { csrfOriginCheck } from "./middleware/csrf";
 import { apiRateLimit } from "./middleware/rate-limit";
 import { securityHeaders } from "./middleware/security-headers";
 import { authRoutes } from "./routes/auth";
+import { gardenRoutes } from "./routes/gardens";
+import { inviteRoutes } from "./routes/invites";
 import { postRoutes } from "./routes/posts";
 import { statsRoutes } from "./routes/stats";
 import { tagRoutes } from "./routes/tags";
@@ -60,6 +62,9 @@ protectedApi.use("*", requireSession);
 protectedApi.route("/tokens", tokenRoutes);
 protectedApi.route("/stats", statsRoutes);
 protectedApi.route("/tags", tagRoutes);
+// ADR-0011: 招待 (the 管理人's 庭 only) and the 招かれた庭 they made.
+protectedApi.route("/invites", inviteRoutes);
+protectedApi.route("/gardens", gardenRoutes);
 protectedApi.all("*", (c) => fail(c, "not_found"));
 api.route("/", protectedApi);
 

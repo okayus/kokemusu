@@ -63,6 +63,40 @@ describe("register/begin — the closed door", () => {
   });
 });
 
+// ADR-0011: a body carrying `inviteToken` knocks on the 招待 door, which the
+// registration token neither opens nor closes. A well-shaped token reaches D1
+// (the invite lookup), so these stop at the answers before it; the live 招待 →
+// new 庭 round-trip is e2e/invite.spec.ts.
+describe("register/begin — the 招待 door", () => {
+  const body = { displayName: "招かれた苔", inviteToken: "not-an-invite" };
+
+  it("is not judged by the registration token: unset, a junk 招待 is invite_invalid", async () => {
+    const res = await json("/api/auth/register/begin", body);
+    expect(res.status).toBe(403);
+    expect(await errType(res)).toBe("invite_invalid");
+  });
+
+  it("refuses a malformed token on its shape, before any D1 read", async () => {
+    for (const inviteToken of ["a".repeat(42), "a".repeat(44), `${"a".repeat(42)}=`]) {
+      const res = await json("/api/auth/register/begin", { ...body, inviteToken });
+      expect(res.status, inviteToken).toBe(403);
+      expect(await errType(res)).toBe("invite_invalid");
+    }
+  });
+
+  it("400 validation_error on a blank display name", async () => {
+    const res = await json("/api/auth/register/begin", { ...body, displayName: " " });
+    expect(res.status).toBe(400);
+    expect(await errType(res)).toBe("validation_error");
+  });
+
+  it("503 auth_not_configured without SESSION_SECRET", async () => {
+    const res = await json("/api/auth/register/begin", body, testEnv({ SESSION_SECRET: undefined }));
+    expect(res.status).toBe(503);
+    expect(await errType(res)).toBe("auth_not_configured");
+  });
+});
+
 describe("login/begin", () => {
   it("503 auth_not_configured without SESSION_SECRET", async () => {
     const res = await json("/api/auth/login/begin", undefined, testEnv({ SESSION_SECRET: undefined }));

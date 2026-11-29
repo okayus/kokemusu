@@ -1801,6 +1801,39 @@ button.danger {
   flex-wrap: wrap;
 }
 
+/* ---- 招待（ADR-0011） ---- */
+
+/* The 招待 page's notes: what the 招かれた人 should know before writing. */
+.invite-notes {
+  padding-inline-start: 1.25rem;
+  margin-block: 0.75rem 0;
+  color: var(--quiet);
+  font-size: 0.9rem;
+}
+
+.invite-notes li + li {
+  margin-block-start: 0.35rem;
+}
+
+.invite-login {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block-start: 1.5rem;
+}
+
+/* A panel's lone action button, not in a <form> (.panel form gives that one its gap). */
+.panel-action {
+  margin-block-start: 1rem;
+}
+
+/* A heading inside a settings panel (招待: まだ使われていない招待 / 招いた庭). */
+.panel-sub {
+  font-size: 0.95rem;
+  margin-block: 1.5rem 0;
+}
+
 .badge {
   font-size: 0.75rem;
   color: var(--quiet);

@@ -111,6 +111,25 @@ describe("drizzle migrations", () => {
   });
 
   /**
+   * 0007 (ADR-0011) is purely additive, on purpose: `user` is the CASCADE
+   * parent of every table in a 庭, so it gains a NULLABLE column in place
+   * (every existing row reads as the 管理人's 庭) and an index — never a
+   * rebuild. `invite` is a new leaf table. The expression index is what keeps
+   * the 管理人's 庭 to one row: SQLite's UNIQUE lets NULLs repeat, an
+   * expression that is 1 on every NULL row does not.
+   */
+  it("0007 adds the invite table, the invited_at column and two indexes, and nothing else", () => {
+    const path = Object.keys(migrations).find((p) => p.endsWith("/0007_invites.sql"));
+    expect(path, "0007_invites.sql is missing").toBeDefined();
+    expect(statementsOf(migrations[path ?? ""] ?? "")).toEqual([
+      "CREATE TABLE `invite` ( `id` text PRIMARY KEY NOT NULL, `token_hash` text NOT NULL, `created_at` integer NOT NULL, `expires_at` integer NOT NULL )",
+      "CREATE UNIQUE INDEX `invite_token_hash_unq` ON `invite` (`token_hash`)",
+      "ALTER TABLE `user` ADD `invited_at` integer",
+      "CREATE UNIQUE INDEX `user_operator_unq` ON `user` ((invited_at IS NULL)) WHERE invited_at IS NULL",
+    ]);
+  });
+
+  /**
    * 0004 is the rebuild on record (ADR-0005), pinned in the order that keeps
    * the data: the `post_tags` links are copied into a plain table BEFORE the
    * `DROP TABLE post` that cascade-deletes them on D1, and put back AFTER the

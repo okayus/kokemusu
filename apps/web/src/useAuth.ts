@@ -31,6 +31,13 @@ export function useAuth() {
     register: async (input: Parameters<typeof authApi.register>[0]) => {
       setState({ status: "authed", user: await authApi.register(input) });
     },
+    registerWithInvite: async (input: Parameters<typeof authApi.registerWithInvite>[0]) => {
+      const user = await authApi.registerWithInvite(input);
+      // The 招待 is used up: its link leaves the address bar before the 庭
+      // renders, so the 庭 never mistakes it for one opened while logged in.
+      window.history.replaceState(null, "", "/");
+      setState({ status: "authed", user });
+    },
     logout: async () => {
       await authApi.logout();
       setState({ status: "anonymous" });

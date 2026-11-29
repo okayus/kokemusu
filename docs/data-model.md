@@ -1,7 +1,12 @@
 # データモデル
 
-SQLite / D1 前提。1インスタンス＝1ユーザーだが、認証情報のためにユーザーレコードは持つ。
+SQLite / D1 前提。`user` の 1 行が 1 つの庭で、どの表も `user_id` で庭ごとに分かれる。管理人の庭は 1 つで、ほかは招待で
+作られた庭（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)）。
 本文とメタデータを分離できる設計にしておく（暗号化と可視化の両立 → [security.md](security.md)）。
+
+2026-11-29 更新: **招待**（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)。`drizzle/0007_invites.sql` は追加だけ ——
+葉テーブル `invite` と、`user` に NULLABLE の `invited_at` と index 2 つ。再構築なしを生成 SQL・`migrations.test.ts`・e2e の D1 の
+写しへの適用（前後で行数一致）で確認）。`invited_at` が NULL の行が管理人の庭で、部分 unique index `user_operator_unq` が 1 行に限る。
 
 2026-09-06 更新（同日、後）: **`post.title` を削除**（[ADR-0006](adr/0006-no-post-title.md)。`drizzle/0005_drop_post_title.sql` は
 `ALTER TABLE post DROP COLUMN title` の 1 文 —— 0003 と同じ引き算で再構築ではない。index は無かったので DROP INDEX も無い）。
@@ -35,7 +40,7 @@ SQLite / D1 前提。1インスタンス＝1ユーザーだが、認証情報の
 - **日時**: `integer` の epoch ms で統一（passkey skill の ISO `TEXT` は苔むすでは epoch ms に読み替える。PAT skill は epoch ms）。
   **「日」は `text` の `YYYY-MM-DD`（日本時間）** —— 苔片が積み上がる軸 `post.first_day` / `last_day` は瞬間ではなく日なので、
   文字列比較がそのまま時系列比較になる（[ADR-0005](adr/0005-post-axis-is-day-range.md)）。
-- **子テーブルは `user` に `ON DELETE CASCADE`**。⚠️ D1 は `PRAGMA foreign_keys=OFF` を無視するので、親テーブル（`user` / `post`）を**再構築する**マイグレ（NULL→NOT NULL、型変更、rename）は子行を cascade delete する罠（`cloudflare-d1-drizzle-migration`）。`user` の列は最初に決めきり、後から触らない。`post` は ADR-0005 で **1 回だけ**再構築した（`0004`、2026-09-06。`post_tags` を退避して復元。データが少ないうちに済ませた）。
+- **子テーブルは `user` に `ON DELETE CASCADE`**。⚠️ D1 は `PRAGMA foreign_keys=OFF` を無視するので、親テーブル（`user` / `post`）を**再構築する**マイグレ（NULL→NOT NULL、型変更、rename）は子行を cascade delete する罠（`cloudflare-d1-drizzle-migration`）。`user` に列を足すなら NULLABLE で、その場で足す（`invited_at`、0007）。NOT NULL 化・型変更・rename はしない。`post` は ADR-0005 で **1 回だけ**再構築した（`0004`、2026-09-06。`post_tags` を退避して復元。データが少ないうちに済ませた）。
 - **本文は暗号文、それ以外は平文**（[ADR-0001](adr/0001-body-encrypted-at-app-layer.md)）。暗号文は `k<鍵ID>.<iv>.<暗号文>` の封筒で、鍵 `BODY_KEY` は Worker Secret。集計・可視化は平文のメタデータだけで成立する。
 - 純粋関数で扱える形を優先（ストリーク計算・日付バケット化などは SQL でなくコアで。置き場所は当面 `apps/web/worker/core/`、共有する相手ができたら `packages/core` に切る）。
 
@@ -44,23 +49,30 @@ SQLite / D1 前提。1インスタンス＝1ユーザーだが、認証情報の
 ```
 user 1───* credential        (WebAuthn パスキー)
 user 1───* session           (失効可能なサーバ側セッション)
-user 1───* api_token         (API 自動投稿用 PAT)
+user 1───* api_token         (API 自動投稿用 PAT。管理人の庭だけ)
 user 1───* post
 post *───* tag   (post_tags 中間テーブル)
 tag  1───* tag_alias
 post 1───* attachment        (将来)
+invite                       (招待。どの表も参照せず、参照されない)
 ```
 
 ## テーブル定義（案）
 
 ### user
-唯一の利用者。パスキーのみなのでパスワード列は持たない。
+庭の持ち主。パスキーのみなのでパスワード列は持たない。1 行が管理人の庭で、ほかは招待で作られた庭（ADR-0011）。
 
 | カラム | 型 | 備考 |
 | --- | --- | --- |
 | id | text (uuid) | PK。`register/begin` 時に採番し WebAuthn の user handle にも使う |
-| display_name | text | 表示名 |
+| display_name | text | 表示名。招かれた庭のものは管理人の一覧に出る |
 | created_at | integer | epoch ms |
+| invited_at | integer? | 招待を使った時刻。**NULL ＝ 管理人の庭**（登録トークンの扉で作った庭）。0007 より前の行はすべて NULL |
+
+- **`user_operator_unq`**: `CREATE UNIQUE INDEX … ON user ((invited_at IS NULL)) WHERE invited_at IS NULL`。SQLite の UNIQUE は NULL の重複を許すので、
+  NULL の行で 1 になる式に張る —— 管理人の庭は 2 つできない。
+- 登録トークンの扉は管理人の庭（`invited_at IS NULL`）にパスキーを足し、無ければ作る。招待の扉は毎回新しい行を作る。
+- 庭を消すと（招かれた庭だけ。`DELETE … WHERE id = ? AND invited_at IS NOT NULL`）、子の表が cascade で全部消える。
 
 ### credential（WebAuthn パスキー）
 | カラム | 型 | 備考 |
@@ -103,7 +115,21 @@ WebAuthn の challenge は **テーブルを持たない**（署名付き 5 分 
 
 - token 形式: **`kokemusu_pat_` ＋ base64url(32 バイト乱数)**。発行時に **一度だけ** 返す。接頭辞は grep 用であって保護ではない（public リポの push protection は検知しない）。
 - `PAT_PEPPER` は Worker Secret（`.dev.vars` にはローカル用の別値）。**最初の token 発行より前に設定**し、以後変えない（変えると全 token 無効）。
-- 発行・一覧・失効は **セッション必須**（PAT で PAT は作れない）。他人の id への失効は 404（存在を漏らさない）。
+- 発行・一覧・失効は **セッション必須**（PAT で PAT は作れない）かつ **管理人の庭だけ**（招かれた庭は 403 `operator_only`、ADR-0011）。他人の id への失効は 404（存在を漏らさない）。
+
+### invite（招待）
+管理人が知り合いに渡す、庭を 1 つ作れる使い捨てのリンク（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)）。
+
+| カラム | 型 | 備考 |
+| --- | --- | --- |
+| id | text (uuid) | PK。一覧と `DELETE /api/invites/:id` に使う公開 id |
+| token_hash | text | `sha256(token)` の hex。**UNIQUE**。生の token は保存しない（7 日で切れる 256 bit なので pepper は持たない） |
+| created_at | integer | |
+| expires_at | integer | `created_at` ＋ 7 日 |
+
+- token 形式: base64url(32 バイト乱数) の 43 文字。リンクは `/招待#token=<token>`（fragment なのでサーバーにもログにも届かない）。
+- **行がある ＝ まだ使える**。使う（`register/verify` が庭を作る batch の最後に `DELETE … WHERE id = ? AND expires_at > now`）か、
+  取り消すと行が消える。期限切れは一覧に出さず、毎時の Cron が掃除する。名前の列は持たない（知り合いの名前を平文で置かない）。
 
 ### post（苔片）
 | カラム | 型 | 備考 |

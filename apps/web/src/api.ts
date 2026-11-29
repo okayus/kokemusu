@@ -47,6 +47,8 @@ export function describeApiError(e: unknown): string {
         return "サーバの PAT 設定が未完了です（PAT_PEPPER 未設定）。";
       case "session_required":
         return "この操作はログイン中のブラウザからのみ行えます（API トークンでは不可）。";
+      case "operator_only":
+        return "この操作は管理人の庭でだけ行えます。";
       case "csrf_origin_mismatch":
         return "別のオリジンからのリクエストは受け付けません。";
       default:

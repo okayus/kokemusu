@@ -38,6 +38,7 @@ export function resetDb(): void {
       "DELETE FROM session",
       "DELETE FROM credential",
       "DELETE FROM user",
+      "DELETE FROM invite",
     ].join("; "),
   );
 }
