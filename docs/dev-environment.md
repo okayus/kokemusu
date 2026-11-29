@@ -132,7 +132,7 @@ main へ merge（ruleset: PR 必須・required check `ci`・force push 禁止・
 
 ## セットアップ順（Phase 0）
 
-> 2026-08-23 にすべて完了（[log.md](log.md)）。以下はセルフホスト時の再現用。
+> 2026-08-23 にすべて完了（[log.md](log.md)）。以下は苔むす本家の構築記録で、サンドボックスや GitHub token など本家の開発環境の手順を含む。セルフホストの手順は [self-host.md](self-host.md)。
 
 1. ~~コンテナ（`docker compose build && ./up.sh`）・token 注入・MCP・docs egress・ruleset~~ → **完了（2026-08-22）**。token 注入は 2026-08-23 に exec 時（`./shell.sh`）へ移行。
 2. **人手（ホスト・対話）**: `wrangler login` → `wrangler d1 create kokemusu-db` → `database_id` の UUID を控える。
