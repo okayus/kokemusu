@@ -1,6 +1,6 @@
 import { lt } from "drizzle-orm";
 import { createDb, type Db } from "./db";
-import { session } from "./db/schema";
+import { invite, session } from "./db/schema";
 import type { Bindings } from "./types";
 
 /**
@@ -11,8 +11,20 @@ import type { Bindings } from "./types";
 export const sweepExpiredSessions = (db: Db, now: number) =>
   db.delete(session).where(lt(session.expiresAt, now));
 
-// Hourly (wrangler.jsonc triggers). The count goes to the log (`wrangler tail`).
+/**
+ * The 招待 past their expiry (ADR-0011). They no longer open the door
+ * (register/begin and verify check `expires_at`) and the settings list leaves
+ * them out; this only keeps the table to the live ones.
+ */
+export const sweepExpiredInvites = (db: Db, now: number) =>
+  db.delete(invite).where(lt(invite.expiresAt, now));
+
+// Hourly (wrangler.jsonc triggers). The counts go to the log (`wrangler tail`),
+// one line each — the sessions line keeps the wording docs/status.md checks.
 export async function runScheduled(event: ScheduledController, env: Bindings): Promise<void> {
-  const result = await sweepExpiredSessions(createDb(env.DB), event.scheduledTime).run();
-  console.log("[cron] swept expired sessions:", result.meta.changes);
+  const db = createDb(env.DB);
+  const sessions = await sweepExpiredSessions(db, event.scheduledTime).run();
+  console.log("[cron] swept expired sessions:", sessions.meta.changes);
+  const invites = await sweepExpiredInvites(db, event.scheduledTime).run();
+  console.log("[cron] swept expired invites:", invites.meta.changes);
 }

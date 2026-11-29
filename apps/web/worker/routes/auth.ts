@@ -10,11 +10,13 @@ import type {
   RegistrationResponseJSON,
   WebAuthnCredential,
 } from "@simplewebauthn/server";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, gt, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { createDb } from "../db";
-import { credential, user } from "../db/schema";
+import { isInviteTokenShape } from "../core/invite";
+import { sha256Hex } from "../core/pat";
+import { createDb, type Db } from "../db";
+import { credential, invite, user } from "../db/schema";
 import { fromBase64Url, toBase64Url, utf8Bytes } from "../lib/base64url";
 import { fail } from "../lib/errors";
 import { getSessionSecret } from "../lib/secret";
@@ -34,6 +36,26 @@ const registerBeginSchema = z.object({
   displayName: displayNameSchema,
   initialRegistrationToken: z.string().min(1).max(256),
 });
+const inviteBeginSchema = z.object({
+  displayName: displayNameSchema,
+  inviteToken: z.string().min(1).max(256),
+});
+
+/**
+ * Which door a register/begin body knocks on (ADR-0011): one carrying
+ * `inviteToken` is an 招待; every other body — malformed ones included — is
+ * the 管理人's door, judged by INITIAL_REGISTRATION_TOKEN as before.
+ */
+const knocksWithInvite = (body: unknown): boolean =>
+  typeof body === "object" && body !== null && "inviteToken" in body;
+
+/**
+ * The 管理人's 庭: the one row whose `invited_at` is NULL (user_operator_unq
+ * keeps it to one). The registration token's door adds passkeys to it and
+ * never reaches a 招かれた庭. Exported for the SQL-shape unit test.
+ */
+export const operatorGarden = (db: Db) =>
+  db.select().from(user).where(isNull(user.invitedAt)).limit(1);
 // Only `id` is read server-side (the credential lookup); the rest passes
 // through to @simplewebauthn, which fully validates the ceremony itself.
 const webauthnResponseSchema = z.looseObject({ id: z.string().min(1).max(1024) });
@@ -117,28 +139,61 @@ async function verifyRegistrationCeremony(
   }
 }
 
+/**
+ * register/begin through an 招待 (ADR-0011). Always a new 庭 — a fresh id and
+ * nothing to exclude — so no 招待 can ever reach an existing 庭. Junk dies on
+ * its shape before a hash or a D1 read; every unusable 招待 (unknown, expired,
+ * revoked, used) answers the same invite_invalid.
+ */
+async function beginWithInvite(c: Context<Env>, body: unknown) {
+  const parsed = inviteBeginSchema.safeParse(body);
+  if (!parsed.success) return fail(c, "validation_error");
+  if (!getSessionSecret(c.env)) return fail(c, "auth_not_configured");
+  if (!isInviteTokenShape(parsed.data.inviteToken)) return fail(c, "invite_invalid");
+
+  const tokenHash = await sha256Hex(parsed.data.inviteToken);
+  const live = (
+    await createDb(c.env.DB)
+      .select({ id: invite.id })
+      .from(invite)
+      .where(and(eq(invite.tokenHash, tokenHash), gt(invite.expiresAt, Date.now())))
+      .limit(1)
+  )[0];
+  if (!live) return fail(c, "invite_invalid");
+
+  const uid = crypto.randomUUID();
+  const { displayName } = parsed.data;
+  const options = await registrationOptionsFor(c.env, uid, displayName, []);
+  await issueChallenge(c, options.challenge, { kind: "invite", uid, displayName, inviteId: live.id });
+  return c.json({ options });
+}
+
 export const authRoutes = new Hono<Env>()
   // ------------------------------------------------------------ register (PUBLIC)
   .post("/register/begin", authRateLimit, async (c) => {
-    // Door first: an unset secret closes registration entirely — including
-    // the window right after a fresh deploy (fail closed, any request body).
+    const body: unknown = await c.req.json().catch(() => null);
+    if (knocksWithInvite(body)) return beginWithInvite(c, body);
+
+    // The 管理人's door. Door first: an unset secret closes it entirely —
+    // including the window right after a fresh deploy (fail closed, any body
+    // that is not an 招待).
     const expectedToken = c.env.INITIAL_REGISTRATION_TOKEN;
     if (!expectedToken) return fail(c, "registration_closed");
 
-    const parsed = registerBeginSchema.safeParse(await c.req.json().catch(() => null));
+    const parsed = registerBeginSchema.safeParse(body);
     if (!parsed.success) return fail(c, "validation_error");
     if (!timingSafeEqualStr(parsed.data.initialRegistrationToken, expectedToken)) {
       return fail(c, "registration_closed");
     }
     if (!getSessionSecret(c.env)) return fail(c, "auth_not_configured");
 
-    // Single-user rule (plans/vertical-slice.md PR2): when the `user` row
-    // already exists — all-passkeys-lost recovery, a future RP_ID change —
-    // this registration adds a credential to it instead of minting a new
-    // user, whose `post` rows would otherwise all orphan. The row's id also
-    // becomes the WebAuthn user handle, and its display name wins.
+    // The 管理人's 庭 rule: when it already exists — all-passkeys-lost
+    // recovery, a future RP_ID change — this registration adds a credential
+    // to it instead of minting a new user, whose `post` rows would otherwise
+    // all orphan. The row's id also becomes the WebAuthn user handle, and its
+    // display name wins. A 招かれた庭 is never the target (ADR-0011).
     const db = createDb(c.env.DB);
-    const existing = (await db.select().from(user).limit(1))[0];
+    const existing = (await operatorGarden(db))[0];
     const uid = existing?.id ?? crypto.randomUUID();
     const displayName = existing?.displayName ?? parsed.data.displayName;
     const exclude = existing
@@ -155,10 +210,13 @@ export const authRoutes = new Hono<Env>()
   .post("/register/verify", authRateLimit, async (c) => {
     const parsed = registrationVerifySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, "validation_error");
-    // The challenge cookie exists only if register/begin accepted the token,
-    // so the door is not re-checked here.
+    // The challenge cookie exists only if register/begin opened a door, so
+    // the token is not re-checked here; the 招待 is, by consuming it below.
     const ch = await consumeChallenge(c);
-    if (!ch || ch.state.kind !== "initial") return fail(c, "challenge_mismatch");
+    if (!ch || (ch.state.kind !== "initial" && ch.state.kind !== "invite")) {
+      return fail(c, "challenge_mismatch");
+    }
+    const state = ch.state;
 
     const info = await verifyRegistrationCeremony(
       c,
@@ -169,11 +227,7 @@ export const authRoutes = new Hono<Env>()
 
     const db = createDb(c.env.DB);
     const now = Date.now();
-    // Re-checked at verify: the single-user rule is absolute, so a row that
-    // appeared since begin still wins over the uid in the challenge state.
-    const existing = (await db.select().from(user).limit(1))[0];
-    const userId = existing?.id ?? ch.state.uid;
-    const newCredential: typeof credential.$inferInsert = {
+    const credentialFor = (userId: string): typeof credential.$inferInsert => ({
       id: info.credential.id,
       userId,
       publicKey: toBase64Url(info.credential.publicKey),
@@ -183,18 +237,53 @@ export const authRoutes = new Hono<Env>()
       backedUp: info.credentialBackedUp,
       createdAt: now,
       lastUsedAt: now,
-    };
+    });
+
+    if (state.kind === "invite") {
+      // One batch, the 招待 consumed LAST and only while it still opens the
+      // door: a second verify racing on the same 招待 — or one revoked or
+      // expired since begin — deletes nothing there (skill
+      // cloudflare-workers-space-membership-invite)…
+      const [, , consumed] = await db.batch([
+        db.insert(user).values({
+          id: state.uid,
+          displayName: state.displayName,
+          createdAt: now,
+          invitedAt: now,
+        }),
+        db.insert(credential).values(credentialFor(state.uid)),
+        db
+          .delete(invite)
+          .where(and(eq(invite.id, state.inviteId), gt(invite.expiresAt, now)))
+          .returning({ id: invite.id }),
+      ]);
+      if (consumed.length === 0) {
+        // …and its 庭 is undone: the user row takes its credential (CASCADE).
+        await db.delete(user).where(eq(user.id, state.uid));
+        return fail(c, "invite_invalid");
+      }
+      await issueSession(c, state.uid);
+      return c.json({ id: state.uid, displayName: state.displayName, operator: false }, 201);
+    }
+
+    // Re-checked at verify: the 管理人's 庭 rule is absolute, so a 庭 that
+    // appeared since begin still wins over the uid in the challenge state.
+    const existing = (await operatorGarden(db))[0];
+    const userId = existing?.id ?? state.uid;
     if (existing) {
-      await db.insert(credential).values(newCredential);
+      await db.insert(credential).values(credentialFor(userId));
     } else {
       await db.batch([
-        db.insert(user).values({ id: userId, displayName: ch.state.displayName, createdAt: now }),
-        db.insert(credential).values(newCredential),
+        db.insert(user).values({ id: userId, displayName: state.displayName, createdAt: now }),
+        db.insert(credential).values(credentialFor(userId)),
       ]);
     }
 
     await issueSession(c, userId);
-    return c.json({ id: userId, displayName: existing?.displayName ?? ch.state.displayName }, 201);
+    return c.json(
+      { id: userId, displayName: existing?.displayName ?? state.displayName, operator: true },
+      201,
+    );
   })
   // ------------------------------------------------------------ login (PUBLIC)
   .post("/login/begin", authRateLimit, async (c) => {
@@ -215,7 +304,7 @@ export const authRoutes = new Hono<Env>()
 
     const db = createDb(c.env.DB);
     const rows = await db
-      .select({ cred: credential, displayName: user.displayName })
+      .select({ cred: credential, displayName: user.displayName, invitedAt: user.invitedAt })
       .from(credential)
       .innerJoin(user, eq(credential.userId, user.id))
       .where(eq(credential.id, parsed.data.response.id));
@@ -253,7 +342,11 @@ export const authRoutes = new Hono<Env>()
       .set({ counter: newCounter, lastUsedAt: Date.now() })
       .where(eq(credential.id, row.cred.id));
     await issueSession(c, row.cred.userId);
-    return c.json({ id: row.cred.userId, displayName: row.displayName });
+    return c.json({
+      id: row.cred.userId,
+      displayName: row.displayName,
+      operator: row.invitedAt === null,
+    });
   })
   // ------------------------------------------------------------ session-only
   .post("/logout", sessionMiddleware(), async (c) => {
@@ -265,7 +358,12 @@ export const authRoutes = new Hono<Env>()
   // session, hence the same per-IP budget as the protected group; the SPA's
   // cookie path is unchanged (401 when anonymous).
   .get("/me", apiRateLimit, requireAuth, (c) =>
-    c.json({ id: c.get("userId"), displayName: c.get("displayName") }),
+    // `operator` tells the SPA which settings this 庭 has (ADR-0011).
+    c.json({
+      id: c.get("userId"),
+      displayName: c.get("displayName"),
+      operator: c.get("operator") === true,
+    }),
   )
   .get("/credentials", sessionMiddleware(), async (c) => {
     const rows = await createDb(c.env.DB)

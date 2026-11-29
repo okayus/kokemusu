@@ -72,7 +72,7 @@ export async function revokeSession(c: Context<Env>): Promise<void> {
  * session_expired.
  */
 export type SessionResolution =
-  | { kind: "session"; userId: string; displayName: string }
+  | { kind: "session"; userId: string; displayName: string; operator: boolean }
   | { kind: "expired" }
   | { kind: "none" };
 
@@ -107,6 +107,7 @@ export async function resolveSession(c: Context<Env>): Promise<SessionResolution
       expiresAt: session.expiresAt,
       userId: session.userId,
       displayName: user.displayName,
+      invitedAt: user.invitedAt,
     })
     .from(session)
     .innerJoin(user, eq(session.userId, user.id))
@@ -132,7 +133,12 @@ export async function resolveSession(c: Context<Env>): Promise<SessionResolution
     await writeSessionCookie(c, secret, row.sid, newExpiresAt);
   }
 
-  return { kind: "session", userId: row.userId, displayName: row.displayName };
+  return {
+    kind: "session",
+    userId: row.userId,
+    displayName: row.displayName,
+    operator: row.invitedAt === null,
+  };
 }
 
 /** Cookie-session-only gate — auth routes that manage the session itself (logout, credentials). */
@@ -146,6 +152,7 @@ export function sessionMiddleware() {
     c.set("displayName", resolved.displayName);
     c.set("authMethod", "session");
     c.set("scopes", []);
+    c.set("operator", resolved.operator);
 
     await next();
   });

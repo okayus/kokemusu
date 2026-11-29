@@ -24,7 +24,8 @@
 //
 // Deliberately NOT here — all leaf tables, addable later without a rebuild:
 // `tag_alias` (Phase 2), `attachment` (Phase 4). `api_token` joined in 0002
-// exactly that way (additive: one CREATE TABLE + two indexes); `deleted_at`
+// exactly that way (additive: one CREATE TABLE + two indexes), and `invite` in
+// 0007 with `user.invited_at` as a NULLABLE column beside it (ADR-0011); `deleted_at`
 // left `post` in 0003 the other safe way (DROP INDEX → ALTER TABLE DROP COLUMN),
 // and `title` (the 見出し, retired by ADR-0006) in 0005 the same way — no index
 // covered it, so the one DROP COLUMN was the whole migration.
@@ -33,12 +34,50 @@ import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { POST_KINDS } from "../core/kind";
 
-/** The single user of this instance. Passkey-only, so no password column. */
-export const user = sqliteTable("user", {
-  id: text("id").primaryKey(),
-  displayName: text("display_name").notNull(),
-  createdAt: integer("created_at").notNull(),
-});
+/**
+ * A 庭's 持ち主 (CONTEXT.md). Passkey-only, so no password column. One row is
+ * the 管理人's 庭 — made through the registration token — and every other row
+ * is a 庭 made through an 招待 (ADR-0011).
+ */
+export const user = sqliteTable(
+  "user",
+  {
+    id: text("id").primaryKey(),
+    displayName: text("display_name").notNull(),
+    createdAt: integer("created_at").notNull(),
+    // When the 招待 was used. NULL = the 管理人's 庭: a NULLABLE column so 0007
+    // could add it in place, and every row before 0007 is the 管理人's.
+    invitedAt: integer("invited_at"),
+  },
+  (t) => [
+    // At most one 管理人's 庭. SQLite's UNIQUE lets NULLs repeat, so the index
+    // is over the expression instead: every row the WHERE keeps evaluates it to
+    // the same 1, and a second such row is a UNIQUE violation. Raw SQL rather
+    // than ${t.invitedAt}, which drizzle-kit would qualify as "user"."invited_at".
+    uniqueIndex("user_operator_unq")
+      .on(sql`(invited_at IS NULL)`)
+      .where(sql`invited_at IS NULL`),
+  ],
+);
+
+/**
+ * 招待 (CONTEXT.md, ADR-0011): a single-use way into a new 庭, issued by the
+ * 管理人 only. The raw token — base64url of 32 random bytes — rides in the
+ * link's fragment and is shown once; D1 holds its sha256. Using it
+ * (register/verify) or revoking it deletes the row, so a row that exists is an
+ * 招待 that still opens the door until `expires_at`. A leaf table: nothing
+ * references it, and it references nothing.
+ */
+export const invite = sqliteTable(
+  "invite",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (t) => [uniqueIndex("invite_token_hash_unq").on(t.tokenHash)],
+);
 
 /** A registered WebAuthn passkey. `id` is the credential ID itself, not a UUID. */
 export const credential = sqliteTable(

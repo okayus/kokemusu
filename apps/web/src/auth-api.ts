@@ -13,7 +13,8 @@ import type {
 } from "@simplewebauthn/browser";
 import { describeApiError, isApiError, postJson, request } from "./api";
 
-export type AuthUser = { id: string; displayName: string };
+/** `operator`: this is the 管理人's 庭 (ADR-0011) — it alone has PATs and 招待. */
+export type AuthUser = { id: string; displayName: string; operator: boolean };
 
 export type CredentialSummary = {
   id: string;
@@ -41,6 +42,23 @@ export async function register(input: {
   const { options } = await postJson<{ options: PublicKeyCredentialCreationOptionsJSON }>(
     "/api/auth/register/begin",
     { displayName: input.displayName, initialRegistrationToken: input.initialRegistrationToken },
+  );
+  const response = await startRegistration({ optionsJSON: options });
+  return postJson<AuthUser>("/api/auth/register/verify", {
+    response,
+    ...(input.deviceName ? { deviceName: input.deviceName } : {}),
+  });
+}
+
+// 招待-gated registration (ADR-0011): the same two calls, a new 庭 every time.
+export async function registerWithInvite(input: {
+  displayName: string;
+  inviteToken: string;
+  deviceName?: string;
+}): Promise<AuthUser> {
+  const { options } = await postJson<{ options: PublicKeyCredentialCreationOptionsJSON }>(
+    "/api/auth/register/begin",
+    { displayName: input.displayName, inviteToken: input.inviteToken },
   );
   const response = await startRegistration({ optionsJSON: options });
   return postJson<AuthUser>("/api/auth/register/verify", {
@@ -98,6 +116,8 @@ export function describeAuthError(e: unknown): string {
     switch (e.type) {
       case "registration_closed":
         return "登録は閉じられています（登録トークンが違うか、未設定です）。";
+      case "invite_invalid":
+        return "この招待リンクは使えません（期限切れ・使用済み・取り消し済みのどれか）。管理人に新しいリンクを頼んでください。";
       case "auth_not_configured":
         return "サーバの認証設定が未完了です（SESSION_SECRET 未設定）。";
       case "not_found":

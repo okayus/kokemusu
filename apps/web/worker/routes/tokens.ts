@@ -13,7 +13,7 @@ import { createDb } from "../db";
 import { apiToken } from "../db/schema";
 import { fail } from "../lib/errors";
 import { getPatPepper } from "../lib/secret";
-import { requireSession } from "../middleware/auth";
+import { requireOperator, requireSession } from "../middleware/auth";
 import type { Env } from "../types";
 
 // Exported for direct unit tests (the D1-free harness stops at the gates).
@@ -35,9 +35,11 @@ type TokenSummary = {
 // PAT management (features.md §7). Session-only end to end — the group in
 // index.ts already sits behind requireSession, and the same gate is repeated
 // here so a future remount can never accidentally let a PAT mint or revoke
-// PATs (an exfiltrated token must stay revocable, not self-renewing).
+// PATs (an exfiltrated token must stay revocable, not self-renewing). And the
+// 管理人's 庭 only (ADR-0011): a 招かれた庭's runaway sender must not be able
+// to eat the account's free tier, which every 庭 shares.
 export const tokenRoutes = new Hono<Env>()
-  .use("*", requireSession)
+  .use("*", requireSession, requireOperator)
   // ------------------------------------------------------------------- list
   .get("/", async (c) => {
     const rows = await createDb(c.env.DB)

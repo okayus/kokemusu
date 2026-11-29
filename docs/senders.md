@@ -29,11 +29,12 @@ curl -fsSL https://raw.githubusercontent.com/okayus/kokemusu/main/docs/senders/p
 
 ## 前提: PAT
 
-- 持ち主が苔むすの設定画面で発行する（名前 ＝ 送り側の名前。生の token は**一度だけ**表示）。スコープは `post:write` のみ。
+- 管理人が苔むすの設定画面で発行する（名前 ＝ 送り側の名前。生の token は**一度だけ**表示）。スコープは `post:write` のみ。
+  招待で作られた庭には PAT が無い（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)）。招かれた庭へ届けるならリンクで渡す。
 - 送り側が Worker なら token は Worker Secret（例 `KOKEMUSU_PAT`）、URL は `vars`（例 `KOKEMUSU_URL`、秘密ではない）。
   CLI なら env。argv・ログ・URL に token を出さない。
 - 失効は設定画面から。失効・期限切れ・不明な token はどれも `401 unauthorized`（区別は設定画面の一覧で）。
-- smoke: `curl -s "$KOKEMUSU_URL/api/auth/me" -H "Authorization: Bearer $KOKEMUSU_PAT"` → `{ "id", "displayName" }`。
+- smoke: `curl -s "$KOKEMUSU_URL/api/auth/me" -H "Authorization: Bearer $KOKEMUSU_PAT"` → `{ "id", "displayName", "operator" }`（PAT なら `operator` は常に `true`）。
   PAT で届く route は **`POST /api/posts` と `GET /api/auth/me` だけ**。他は `403 session_required`（token が漏れても日記は読めない）。
 
 ## 契約: `POST /api/posts`
@@ -160,6 +161,7 @@ wire を変える PR は、ここに挙げた実装を raw GitHub で読んで�
 
 ## 変更履歴（wire）
 
+- 2026-11-29 PAT を発行できるのは管理人の庭だけに（招かれた庭は 403 `operator_only`）。`GET /api/auth/me` の応答に `operator` を追加。`POST /api/posts` は不変（ADR-0011）。
 - 2026-11-24 届け方「リンクで渡す」（`/積む#post=<JSON>`）を追加。body の形は `POST /api/posts` と同じで、API は不変（ADR-0009）。
 - 2026-09-11 `tags` の上限を 20 → **99 個**に（D1 の bound parameter 100 − タグ解決の `user_id` 1 個。#57）。他は不変。
 - 2026-09-09 `thickness` を追加（続く苔片に必須、単日に不可 — ADR-0007、#55）。この文書と schema.json を公開（ADR-0008）。

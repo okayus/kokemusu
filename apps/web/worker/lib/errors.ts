@@ -11,6 +11,12 @@ const STATUS = {
   unauthorized: 401,
   session_expired: 401,
   registration_closed: 403,
+  // An 招待 that cannot open the door: malformed, unknown, expired, revoked,
+  // or used — one answer for all, so a guess learns nothing (ADR-0011).
+  invite_invalid: 403,
+  // A 招かれた庭 asking for what only the 管理人's 庭 may do: PATs, 招待, the
+  // list of 招かれた庭 (ADR-0011).
+  operator_only: 403,
   csrf_origin_mismatch: 403,
   // Authenticated with a PAT where only a cookie session may act
   // (token management — a PAT must never mint or revoke PATs).

@@ -7,6 +7,8 @@
 //   requireAuth              session or PAT (POST /api/posts, GET /api/auth/me)
 //   requireSession           cookie only — a PAT gets 403 session_required
 //   requireScope("x:write")  PATs need the grant; sessions always pass
+//   requireOperator          the 管理人's 庭 only — a 招かれた庭 gets 403
+//                            operator_only (ADR-0011)
 //
 // Nothing in this file ever logs the Authorization header or a token — Workers
 // Observability persists every console line (head_sampling_rate: 1).
@@ -30,7 +32,7 @@ import { getPatPepper } from "../lib/secret";
 import type { Env } from "../types";
 import { resolveSession } from "./session";
 
-type PatPrincipal = { userId: string; displayName: string; scopes: Scope[] };
+type PatPrincipal = { userId: string; displayName: string; scopes: Scope[]; operator: boolean };
 
 /**
  * Bearer token → principal, or null. Rejects are ordered cheapest first: no
@@ -61,6 +63,7 @@ async function validatePat(c: Context<Env>): Promise<PatPrincipal | null> {
       revokedAt: apiToken.revokedAt,
       userId: user.id,
       displayName: user.displayName,
+      invitedAt: user.invitedAt,
     })
     .from(apiToken)
     .innerJoin(user, eq(apiToken.userId, user.id))
@@ -75,7 +78,14 @@ async function validatePat(c: Context<Env>): Promise<PatPrincipal | null> {
   if (shouldTouchLastUsed(row.lastUsedAt, now)) {
     await db.update(apiToken).set({ lastUsedAt: now }).where(eq(apiToken.id, row.id));
   }
-  return { userId: row.userId, displayName: row.displayName, scopes: parseScopes(row.scopes) };
+  // A 招かれた庭 never mints a PAT (ADR-0011), so this is the 管理人 in practice;
+  // it is read rather than assumed, like everything else about the principal.
+  return {
+    userId: row.userId,
+    displayName: row.displayName,
+    scopes: parseScopes(row.scopes),
+    operator: row.invitedAt === null,
+  };
 }
 
 /**
@@ -94,6 +104,7 @@ async function resolveAuth(c: Context<Env>): Promise<ErrorType | null> {
     c.set("displayName", pat.displayName);
     c.set("authMethod", "pat");
     c.set("scopes", pat.scopes);
+    c.set("operator", pat.operator);
     return null;
   }
 
@@ -103,6 +114,7 @@ async function resolveAuth(c: Context<Env>): Promise<ErrorType | null> {
     c.set("displayName", resolved.displayName);
     c.set("authMethod", "session");
     c.set("scopes", []);
+    c.set("operator", resolved.operator);
     return null;
   }
   return resolved.kind === "expired" ? "session_expired" : "unauthorized";
@@ -125,6 +137,18 @@ export const requireSession = createMiddleware<Env>(async (c, next) => {
   const error = await resolveAuth(c);
   if (error !== null) return fail(c, error);
   if (c.get("authMethod") !== "session") return fail(c, "session_required");
+  await next();
+});
+
+/**
+ * The 管理人's 庭 only (ADR-0011): PATs, 招待 and the 招かれた庭 they made. A
+ * 招かれた庭 is refused with 403 operator_only. Self-resolving, so it fails
+ * closed (401) even when mounted without requireSession in front.
+ */
+export const requireOperator = createMiddleware<Env>(async (c, next) => {
+  const error = await resolveAuth(c);
+  if (error !== null) return fail(c, error);
+  if (c.get("operator") !== true) return fail(c, "operator_only");
   await next();
 });
 

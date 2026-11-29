@@ -61,5 +61,8 @@ export type Env = {
     // PAT grants; [] for sessions ("not scope-limited" — requireScope lets
     // every session through and judges only PATs).
     scopes?: Scope[];
+    // Whether the caller's 庭 is the 管理人's (`user.invited_at IS NULL`,
+    // ADR-0011). Set with userId by the same guards; requireOperator reads it.
+    operator?: boolean;
   };
 };
