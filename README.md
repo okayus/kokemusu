@@ -5,7 +5,7 @@
 ツイート感覚で1日に何度でも投稿し、それぞれにタグ（`英語` `typescript` `ファイナンス` など）を付ける。
 投稿はタグごとに積み上がり、「これまで自分が何をしてきたか」をグラフィカルに振り返れる。
 
-**ソーシャル機能はない。完全に自分のためだけのアプリ。** 使いたい人はそれぞれが自分でセルフホストする。
+**ソーシャル機能はない。完全に自分のためだけのアプリ。** 使いたい人はそれぞれが自分でセルフホストする（手順は [docs/self-host.md](docs/self-host.md)）。
 プライベートな内容も書くため、セキュリティは厳重にする。
 
 ---
@@ -31,6 +31,7 @@
 | [docs/visualization.md](docs/visualization.md) | 可視化のアイデア（核心） |
 | [docs/security.md](docs/security.md) | セキュリティ・プライバシー設計 |
 | [docs/tech-stack.md](docs/tech-stack.md) | 技術選定とデプロイ方式 |
+| [docs/self-host.md](docs/self-host.md) | セルフホスト手順（fork・D1・`wrangler.jsonc`・デプロイ・Secret・初回登録） |
 | [docs/dev-environment.md](docs/dev-environment.md) | 開発サンドボックス・GitHub token 注入・Workers Builds キーレスデプロイ・デプロイ骨格 |
 | [docs/data-model.md](docs/data-model.md) | データモデル |
 | [docs/senders.md](docs/senders.md) | 送り側（別アプリ・CLI・エージェント）が読む API 投稿の契約。`docs/senders/posts.schema.json` はコードから生成 |
