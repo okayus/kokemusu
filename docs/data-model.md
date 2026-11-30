@@ -123,9 +123,9 @@ WebAuthn の challenge は **テーブルを持たない**（署名付き 5 分 
 | カラム | 型 | 備考 |
 | --- | --- | --- |
 | id | text (uuid) | PK。一覧と `DELETE /api/invites/:id` に使う公開 id |
-| token_hash | text | `sha256(token)` の hex。**UNIQUE**。生の token は保存しない（7 日で切れる 256 bit なので pepper は持たない） |
+| token_hash | text | `sha256(token)` の hex。**UNIQUE**。生の token は保存しない（30 日で切れる 256 bit なので pepper は持たない） |
 | created_at | integer | |
-| expires_at | integer | `created_at` ＋ 7 日 |
+| expires_at | integer | `created_at` ＋ 30 日 |
 
 - token 形式: base64url(32 バイト乱数) の 43 文字。リンクは `/招待#token=<token>`（fragment なのでサーバーにもログにも届かない）。
 - **行がある ＝ まだ使える**。使う（`register/verify` が庭を作る batch の最後に `DELETE … WHERE id = ? AND expires_at > now`）か、
