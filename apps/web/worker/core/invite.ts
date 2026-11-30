@@ -7,8 +7,8 @@ import { toBase64Url } from "../lib/base64url";
 /** 32 random bytes = 256 bits; base64url makes 43 chars, no padding. */
 export const INVITE_TOKEN_BYTES = 32;
 
-/** An 招待 opens the door for 7 days from the moment it is made. */
-export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** An 招待 opens the door for 30 days from the moment it is made. */
+export const INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The raw token: what rides in the link's fragment and is shown once. */
 export const inviteTokenFromBytes = (bytes: Uint8Array): string => toBase64Url(bytes);

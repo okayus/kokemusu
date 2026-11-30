@@ -23,8 +23,8 @@ describe("invite tokens", () => {
     expect(isInviteTokenShape(`kokemusu_pat_${"a".repeat(43)}`)).toBe(false);
   });
 
-  it("opens the door for 7 days", () => {
-    expect(INVITE_TTL_MS).toBe(604_800_000);
-    expect(inviteExpiresAt(1_700_000_000_000)).toBe(1_700_604_800_000);
+  it("opens the door for 30 days", () => {
+    expect(INVITE_TTL_MS).toBe(2_592_000_000);
+    expect(inviteExpiresAt(1_700_000_000_000)).toBe(1_702_592_000_000);
   });
 });
