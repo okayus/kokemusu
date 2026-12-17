@@ -19,7 +19,7 @@
 - **Hono**（軽量・関数志向・`class` 不要）。
   - Cloudflare Workers でも Node でも動く ＝ **デプロイ先を後で選べる**。これが今回の肝。
 - バリデーション: Zod（型と実行時検証を一致させる）。
-- 認証: `@simplewebauthn/server`（パスキー、single-user）。API 自動投稿は PAT（Bearer）。詳細は [security.md](security.md)。
+- 認証: `@simplewebauthn/server`（パスキー、single-user）。API 自動投稿は PAT か、Worker の OIDC トークン（どちらも Bearer）。詳細は [security.md](security.md)。
 
 ## データベース
 

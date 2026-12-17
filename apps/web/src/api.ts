@@ -49,6 +49,8 @@ export function describeApiError(e: unknown): string {
         return "この操作はログイン中のブラウザからのみ行えます（API トークンでは不可）。";
       case "operator_only":
         return "この操作は管理人の庭でだけ行えます。";
+      case "sender_exists":
+        return "その Worker はもう登録されています。";
       case "csrf_origin_mismatch":
         return "別のオリジンからのリクエストは受け付けません。";
       default:

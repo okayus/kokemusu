@@ -35,6 +35,7 @@ export function resetDb(): void {
       "DELETE FROM post",
       "DELETE FROM tag",
       "DELETE FROM api_token",
+      "DELETE FROM sender",
       "DELETE FROM session",
       "DELETE FROM credential",
       "DELETE FROM user",

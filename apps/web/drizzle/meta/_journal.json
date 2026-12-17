@@ -57,6 +57,13 @@
       "when": 1795952602956,
       "tag": "0007_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797491224490,
+      "tag": "0008_senders",
+      "breakpoints": true
     }
   ]
 }

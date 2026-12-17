@@ -1772,6 +1772,11 @@ button.danger {
   border-block-start: 1px solid var(--line);
 }
 
+/* Issuer と Subject は切れ目の無い長い綴りで、幅の狭い画面からはみ出す。 */
+.senders .hint {
+  overflow-wrap: anywhere;
+}
+
 /* ---- PAT の一度きり表示カード ---- */
 
 .token-once {

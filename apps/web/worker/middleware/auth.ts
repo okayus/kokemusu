@@ -1,12 +1,13 @@
-// PAT-aware authentication (features.md §7, ADR-0002, skill
-// cloudflare-workers-pat-bearer-auth). A Bearer PAT is judged BEFORE the cookie
-// session — an explicit credential is judged by its own scopes, and that is
+// Bearer-aware authentication (features.md §7, ADR-0002, ADR-0012, skill
+// cloudflare-workers-pat-bearer-auth). A Bearer credential — a PAT, or the
+// token of a registered Worker (./oidc.ts) — is judged BEFORE the cookie
+// session: an explicit credential is judged by its own scopes, and that is
 // also what lets a scoped token be exercised from a logged-in browser. Which
-// routes a PAT may reach is decided by the guards, not here:
+// routes a Bearer may reach is decided by the guards, not here:
 //
-//   requireAuth              session or PAT (POST /api/posts, GET /api/auth/me)
-//   requireSession           cookie only — a PAT gets 403 session_required
-//   requireScope("x:write")  PATs need the grant; sessions always pass
+//   requireAuth              session or Bearer (POST /api/posts, GET /api/auth/me)
+//   requireSession           cookie only — a Bearer gets 403 session_required
+//   requireScope("x:write")  a Bearer needs the grant; sessions always pass
 //   requireOperator          the 管理人's 庭 only — a 招かれた庭 gets 403
 //                            operator_only (ADR-0011)
 //
@@ -29,10 +30,9 @@ import { createDb } from "../db";
 import { apiToken, user } from "../db/schema";
 import { fail, type ErrorType } from "../lib/errors";
 import { getPatPepper } from "../lib/secret";
-import type { Env } from "../types";
+import type { BearerPrincipal, Env } from "../types";
+import { resolveWorkerToken } from "./oidc";
 import { resolveSession } from "./session";
-
-type PatPrincipal = { userId: string; displayName: string; scopes: Scope[]; operator: boolean };
 
 /**
  * Bearer token → principal, or null. Rejects are ordered cheapest first: no
@@ -44,7 +44,7 @@ type PatPrincipal = { userId: string; displayName: string; scopes: Scope[]; oper
  * Revoked and expired tokens return the same null as an unknown one — the wire
  * says only 401; the settings list is where the human learns which token died.
  */
-async function validatePat(c: Context<Env>): Promise<PatPrincipal | null> {
+async function validatePat(c: Context<Env>): Promise<BearerPrincipal | null> {
   const token = extractBearerToken(c.req.header("Authorization"));
   if (token === null || !token.startsWith(PAT_PREFIX)) return null;
   const pepper = getPatPepper(c.env);
@@ -91,20 +91,21 @@ async function validatePat(c: Context<Env>): Promise<PatPrincipal | null> {
 /**
  * Resolve the request's principal into the context variables (idempotent — a
  * second guard on the same request reuses the first resolution). Returns the
- * error to answer with, or null when authenticated. PAT first; an invalid
- * Bearer falls through to the cookie, where a bare CLI request then dies as a
+ * error to answer with, or null when authenticated. Bearer first; an invalid
+ * one falls through to the cookie, where a bare CLI request then dies as a
  * plain 401 unauthorized.
  */
 async function resolveAuth(c: Context<Env>): Promise<ErrorType | null> {
   if (c.get("authMethod") !== undefined) return null;
 
   const pat = await validatePat(c);
-  if (pat) {
-    c.set("userId", pat.userId);
-    c.set("displayName", pat.displayName);
-    c.set("authMethod", "pat");
-    c.set("scopes", pat.scopes);
-    c.set("operator", pat.operator);
+  const bearer = pat ?? (await resolveWorkerToken(c));
+  if (bearer) {
+    c.set("userId", bearer.userId);
+    c.set("displayName", bearer.displayName);
+    c.set("authMethod", pat ? "pat" : "oidc");
+    c.set("scopes", bearer.scopes);
+    c.set("operator", bearer.operator);
     return null;
   }
 
@@ -120,7 +121,7 @@ async function resolveAuth(c: Context<Env>): Promise<ErrorType | null> {
   return resolved.kind === "expired" ? "session_expired" : "unauthorized";
 }
 
-/** Session or PAT. The base gate of the protected /api group. */
+/** Session or Bearer. The base gate of the protected /api group. */
 export const requireAuth = createMiddleware<Env>(async (c, next) => {
   const error = await resolveAuth(c);
   if (error !== null) return fail(c, error);
@@ -128,10 +129,10 @@ export const requireAuth = createMiddleware<Env>(async (c, next) => {
 });
 
 /**
- * Cookie session specifically — a valid PAT is refused with 403
+ * Cookie session specifically — a valid Bearer is refused with 403
  * session_required. Guards everything that manages credentials or reads what a
  * post:write token has no business seeing (the decrypted timeline, stats,
- * tags, and above all /api/tokens: PAT で PAT は作れない).
+ * tags, and above all /api/tokens and /api/senders: PAT で PAT は作れない).
  */
 export const requireSession = createMiddleware<Env>(async (c, next) => {
   const error = await resolveAuth(c);
@@ -153,15 +154,16 @@ export const requireOperator = createMiddleware<Env>(async (c, next) => {
 });
 
 /**
- * Scope gate for PAT-reachable routes. Sessions pass every scope; a PAT needs
- * the named grant. Self-resolving so it fails closed (401) even if someone
- * later mounts it without requireAuth in front — the skill's listed pitfall.
+ * Scope gate for Bearer-reachable routes. Sessions pass every scope; anything
+ * else needs the named grant, so a way in added later starts closed.
+ * Self-resolving so it fails closed (401) even if someone later mounts it
+ * without requireAuth in front — the skill's listed pitfall.
  */
 export function requireScope(scope: Scope) {
   return createMiddleware<Env>(async (c, next) => {
     const error = await resolveAuth(c);
     if (error !== null) return fail(c, error);
-    if (c.get("authMethod") === "pat" && !(c.get("scopes") ?? []).includes(scope)) {
+    if (c.get("authMethod") !== "session" && !(c.get("scopes") ?? []).includes(scope)) {
       return fail(c, "insufficient_scope");
     }
     await next();

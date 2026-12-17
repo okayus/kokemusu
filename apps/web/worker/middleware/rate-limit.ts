@@ -21,10 +21,11 @@ export const authRateLimit = createMiddleware<Env>(async (c, next) => {
   await next();
 });
 
-// Per-IP limit for the PAT-reachable surface (features.md §7): with Bearer
+// Per-IP limit for the Bearer-reachable surface (features.md §7): with Bearer
 // auth those routes are reachable without a session, and while junk tokens are
 // rejected on a string compare, every WELL-FORMED guess costs a sha256 + one
-// D1 point read. 120/60s (wrangler.jsonc) is far above the SPA's chattiness
+// D1 point read — and one that names a registered Worker, a fetch of
+// Cloudflare's keys (ADR-0012). 120/60s (wrangler.jsonc) is far above the SPA's chattiness
 // and any sane sender's burst, so a human never sees it. Deliberately a
 // separate binding from AUTH_RATE_LIMITER — one busy sender must not lock the
 // user out of login. Fails OPEN like authRateLimit, for the same reasons.

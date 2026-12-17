@@ -16,7 +16,7 @@ export type Bindings = {
   // and the e2e config may run without it, and the middleware fails OPEN so a
   // missing binding degrades to "no limit", never to a login outage.
   AUTH_RATE_LIMITER?: RateLimit;
-  // Per-IP limiter for the rest of /api — PAT routes are reachable without a
+  // Per-IP limiter for the rest of /api — Bearer routes are reachable without a
   // session, so well-formed Bearer guesses must not turn into unbounded D1
   // reads. Separate from AUTH_RATE_LIMITER on purpose: one busy sender must
   // never eat the login budget. Same fail-open contract as above.
@@ -47,7 +47,15 @@ export type Bindings = {
 };
 
 /** How the current request authenticated (middleware/auth.ts). */
-export type AuthMethod = "session" | "pat";
+export type AuthMethod = "session" | "pat" | "oidc";
+
+/** Who a Bearer credential acts as: a PAT's 庭, or the one a Worker is registered in. */
+export type BearerPrincipal = {
+  userId: string;
+  displayName: string;
+  scopes: Scope[];
+  operator: boolean;
+};
 
 /** Hono generics: bindings plus the per-request variables set by the auth middleware. */
 export type Env = {
@@ -58,8 +66,8 @@ export type Env = {
     // Set alongside userId by requireAuth / requireSession / sessionMiddleware;
     // undefined only where no auth middleware ran (public routes).
     authMethod?: AuthMethod;
-    // PAT grants; [] for sessions ("not scope-limited" — requireScope lets
-    // every session through and judges only PATs).
+    // Grants of a Bearer credential; [] for sessions ("not scope-limited" —
+    // requireScope lets every session through and judges everything else).
     scopes?: Scope[];
     // Whether the caller's 庭 is the 管理人's (`user.invited_at IS NULL`,
     // ADR-0011). Set with userId by the same guards; requireOperator reads it.

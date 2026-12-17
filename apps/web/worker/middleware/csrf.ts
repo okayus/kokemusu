@@ -7,7 +7,7 @@ import type { Env } from "../types";
 // origin (docs/security.md). GET/HEAD/OPTIONS are exempt so plain reads work
 // without an Origin header.
 //
-// Bearer (PAT) requests are exempt too: CSRF forges the *ambient* credential —
+// Bearer requests are exempt too: CSRF forges the *ambient* credential —
 // the cookie the browser attaches on its own — and a cross-site page can never
 // attach an Authorization header without a CORS preflight we don't answer. The
 // exemption keys on the header's PRESENCE, not validity: an invalid token then

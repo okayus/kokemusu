@@ -7,7 +7,7 @@ import { enableVirtualAuthenticator } from "./helpers/webauthn";
 // 管理人 opened the door on: nothing of the 管理人's 庭 reaches a 招かれた庭.
 // The 管理人 makes a link in the settings → a browser of its own (its own
 // passkey) opens it and makes its 庭 → from there every route is asked about
-// the 管理人's 苔片, 石, PAT, passkey and 庭 by id, and answers 404, 403 or
+// the 管理人's 苔片, 石, PAT, 送り側, passkey and 庭 by id, and answers 404, 403 or
 // nothing → a used link and a revoked one open no door, an 招待 opened while
 // logged in stays unused, a second 庭 is removed by the 管理人 → the 招かれた人
 // leaves, and the CASCADE takes the 庭. A request a route refuses before
@@ -90,7 +90,7 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
   const operator = (await call(page, "GET", "/api/auth/me")).json as { id: string; operator: boolean };
   expect(operator.operator).toBe(true);
 
-  // What the 管理人's 庭 holds, by id: a 苔片 on a 石, a PAT, a passkey.
+  // What the 管理人's 庭 holds, by id: a 苔片 on a 石, a PAT, a registered 送り側, a passkey.
   const seeded = await call(page, "POST", "/api/posts", { body: "管理人だけの苔片", tags: ["管理人の石"] });
   expect(seeded.status).toBe(201);
   const opPost = seeded.json as { id: string; tags: { id: string }[] };
@@ -98,6 +98,13 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
   const minted = await call(page, "POST", "/api/tokens", { name: "e2e-invite-operator" });
   expect(minted.status).toBe(201);
   const opTokenId = (minted.json as { id: string }).id;
+  const registered = await call(page, "POST", "/api/senders", {
+    name: "e2e-invite-worker",
+    issuer: `https://oidc.cloudflare.com/accounts/${"a".repeat(32)}`,
+    subject: `worker:${"1".repeat(32)}`,
+  });
+  expect(registered.status).toBe(201);
+  const opSenderId = (registered.json as { id: string }).id;
   const opCredId = ((await call(page, "GET", "/api/auth/credentials")).json as { id: string }[])[0]?.id ?? "";
 
   const contexts: BrowserContext[] = [];
@@ -126,11 +133,12 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
     expect(invitedAt[0]?.invited_at).toBeGreaterThan(0);
     expect(queryRows("SELECT id FROM invite")).toHaveLength(0);
 
-    // Its settings: passkeys and the way out — no 招待, no PAT.
+    // Its settings: passkeys and the way out — no 招待, no PAT, no 送り側.
     await expect(panelOf(guest, "パスキー（端末）")).toHaveCount(1);
     await expect(panelOf(guest, "この庭を消す")).toHaveCount(1);
     await expect(panelOf(guest, "招待（知り合いの庭）")).toHaveCount(0);
     await expect(panelOf(guest, "API トークン（PAT）")).toHaveCount(0);
+    await expect(panelOf(guest, "送り側の Worker（OIDC）")).toHaveCount(0);
     // Its 庭 starts empty: the 管理人's 苔片 is nowhere on its screen.
     await expect(guest.getByText("管理人だけの苔片")).toHaveCount(0);
 
@@ -174,11 +182,14 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
     expect(creds).toHaveLength(1);
     const credDelete = await call(guest, "DELETE", `/api/auth/credentials/${encodeURIComponent(opCredId)}`);
     expect(credDelete.status).not.toBe(200);
-    // PATs, 招待 and the list of 庭 are the 管理人's alone; another 庭 is not found.
+    // PATs, 送り側, 招待 and the list of 庭 are the 管理人's alone; another 庭 is not found.
     for (const [method, path] of [
       ["GET", "/api/tokens"],
       ["POST", "/api/tokens"],
       ["DELETE", `/api/tokens/${opTokenId}`],
+      ["GET", "/api/senders"],
+      ["POST", "/api/senders"],
+      ["DELETE", `/api/senders/${opSenderId}`],
       ["GET", "/api/invites"],
       ["POST", "/api/invites"],
       ["GET", "/api/gardens"],
@@ -199,6 +210,7 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
     expect(opFeed.posts.map((p) => p.id)).not.toContain(guestPost.id);
     expect(queryRows(`SELECT id FROM credential WHERE id = '${opCredId}'`)).toHaveLength(1);
     expect(queryRows(`SELECT id FROM api_token WHERE id = '${opTokenId}' AND revoked_at IS NULL`)).toHaveLength(1);
+    expect(queryRows(`SELECT id FROM sender WHERE id = '${opSenderId}'`)).toHaveLength(1);
 
     // ---- the 管理人's list: the 庭 it made, and no 招待 left to use
     await page.reload();
@@ -275,12 +287,13 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
     expect(queryRows(`SELECT 1 FROM post_tags WHERE post_id = '${guestPost.id}'`)).toHaveLength(0);
   } finally {
     for (const context of contexts) await context.close();
-    // Leave the DB as the later specs expect it (pat.spec counts api_token rows).
+    // Leave the DB as the later specs expect it (pat.spec counts api_token rows, senders.spec sender's).
     executeSql(
       [
         `DELETE FROM post WHERE id = '${opPost.id}'`,
         `DELETE FROM tag WHERE id = '${opTagId}'`,
         `DELETE FROM api_token WHERE id = '${opTokenId}'`,
+        `DELETE FROM sender WHERE id = '${opSenderId}'`,
         "DELETE FROM user WHERE invited_at IS NOT NULL",
         "DELETE FROM invite",
       ].join("; "),
