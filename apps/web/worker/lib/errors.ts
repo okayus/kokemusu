@@ -18,12 +18,14 @@ const STATUS = {
   // list of 招かれた庭 (ADR-0011).
   operator_only: 403,
   csrf_origin_mismatch: 403,
-  // Authenticated with a PAT where only a cookie session may act
+  // Authenticated with a Bearer credential where only a cookie session may act
   // (token management — a PAT must never mint or revoke PATs).
   session_required: 403,
-  // A PAT whose grants don't include the scope this route demands.
+  // A Bearer credential whose grants don't include the scope this route demands.
   insufficient_scope: 403,
   not_found: 404,
+  // That Worker is already registered as a 送り側 (ADR-0012).
+  sender_exists: 409,
   rate_limited: 429,
   internal: 500,
   auth_not_configured: 503,

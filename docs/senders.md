@@ -9,7 +9,7 @@
 
 | 届け方 | 誰が苔片を作るか | 要るもの | 節 |
 | --- | --- | --- | --- |
-| API で作る | 送り側（持ち主の代わりに） | 持ち主が発行した PAT | [前提: PAT](#前提-pat) ・ [契約: `POST /api/posts`](#契約-post-apiposts) |
+| API で作る | 送り側（持ち主の代わりに） | 管理人が発行した PAT。送り側が Cloudflare の Worker なら、代わりに身元の登録 | [前提: PAT](#前提-pat) ・ [前提: Worker の身元](#前提-worker-の身元oidc) ・ [契約: `POST /api/posts`](#契約-post-apiposts) |
 | リンクで渡す | 持ち主（積むダイアログで「積む」を押す） | なし（持ち主の端末でリンクを開く） | [リンクで渡す](#リンクで渡す) |
 
 ## 読み方（送り側のサンドボックスから）
@@ -36,6 +36,43 @@ curl -fsSL https://raw.githubusercontent.com/okayus/kokemusu/main/docs/senders/p
 - 失効は設定画面から。失効・期限切れ・不明な token はどれも `401 unauthorized`（区別は設定画面の一覧で）。
 - smoke: `curl -s "$KOKEMUSU_URL/api/auth/me" -H "Authorization: Bearer $KOKEMUSU_PAT"` → `{ "id", "displayName", "operator" }`（PAT なら `operator` は常に `true`）。
   PAT で届く route は **`POST /api/posts` と `GET /api/auth/me` だけ**。他は `403 session_required`（token が漏れても日記は読めない）。
+
+## 前提: Worker の身元（OIDC）
+
+送り側が Cloudflare の Worker なら、PAT を預からずに Worker 自身の身元で積める（[ADR-0012](adr/0012-workers-prove-who-they-are.md)）。
+PAT を使い続けてもよい。どちらも `Authorization: Bearer` で、届く route も body も同じ。
+
+1. 送り側の `wrangler.jsonc` に `oidc_tokens` binding を足して deploy する。`audience` は苔むすの origin そのもの（末尾の `/` は付けない）。
+   `alg` は書かない（受けるのは既定の ES256 だけ）。
+
+   ```jsonc
+   "oidc_tokens": [
+     { "binding": "KOKEMUSU_OIDC", "audience": "https://kokemusu.shiraoka.workers.dev" }
+   ]
+   ```
+
+   wrangler が 4.169.0 より古ければ、同じものを `unsafe` に書く（3.114.17 と 4.125.0 で deploy できることを 2026-12-17 に実測）。
+
+   ```jsonc
+   "unsafe": {
+     "bindings": [
+       { "name": "KOKEMUSU_OIDC", "type": "oidc_token", "audience": "https://kokemusu.shiraoka.workers.dev" }
+     ]
+   }
+   ```
+
+2. 管理人が設定画面の「送り側の Worker（OIDC）」に、送り側の名前と次の 2 つを登録する。`oidc_tokens` なら deploy の出力に
+   そのまま出る。`unsafe` では出ないので、[アカウント ID と Worker ID を調べて](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-identity/#find-your-account-id-and-worker-id)組み立てる。
+   - Issuer: `https://oidc.cloudflare.com/accounts/<アカウント ID>`
+   - Subject: `worker:<Worker ID>`
+3. 投稿のたびに `await env.KOKEMUSU_OIDC.getToken()` を呼び、返った token を PAT と同じ場所に入れる。5 分で切れるので
+   取っておかない。ログと応答に出さない。
+
+- 確かめ方は PAT と同じで、Worker から `GET /api/auth/me` を呼ぶと 200 が返る。
+- 登録が無い・`audience` が違う・期限切れはどれも `401 unauthorized`。理由は苔むすの Workers Logs に
+  `worker token refused: <理由>` と出る（`JwtTokenAudience` なら `audience` の綴り、`not_registered` なら Issuer か Subject）。
+- Worker を消して作り直すと Worker ID が変わるので、登録し直す。改名では変わらない。
+- Preview と `wrangler dev` の Worker は登録できない。
 
 ## 契約: `POST /api/posts`
 
@@ -65,10 +102,11 @@ curl -s -X POST "$KOKEMUSU_URL/api/posts" \
 | status | type | 意味 |
 | --- | --- | --- |
 | 400 | `validation_error` | body が schema / 日の規則に合わない（知らないキーを含む） |
-| 401 | `unauthorized` | token が無い・不明・失効・期限切れ |
+| 401 | `unauthorized` | token が無い・不明・失効・期限切れ。Worker の身元なら、登録が無い・`audience` 違いも |
 | 403 | `insufficient_scope` | token に `post:write` が無い |
-| 403 | `session_required` | PAT では届かない route |
-| 429 | `rate_limited` | IP ごと **120 req / 60 s**（`/api/*` の PAT 面。ログイン用とは別枠） |
+| 403 | `session_required` | PAT や Worker の身元では届かない route |
+| 429 | `rate_limited` | IP ごと **120 req / 60 s**（`/api/*` の Bearer 面。ログイン用とは別枠） |
+| 500 | `internal` | 受け側の不調。Worker の身元で、Cloudflare の公開鍵を取れないときも（その場合、苔片はできていない） |
 | 503 | `encryption_not_configured` | 受け側の `BODY_KEY` 未設定（人手待ち。リトライしても変わらない） |
 
 - **`Idempotency-Key` は無い**（必要になってから — ADR-0002）。**リトライは二重投稿になり得る**ので、失敗した分は欠けたままにして
@@ -161,6 +199,7 @@ wire を変える PR は、ここに挙げた実装を raw GitHub で読んで�
 
 ## 変更履歴（wire）
 
+- 2026-12-17 Cloudflare の Worker は、PAT の代わりに登録した身元（OIDC トークン）でも積めるように。PAT と `POST /api/posts` の body は不変（ADR-0012）。
 - 2026-11-29 PAT を発行できるのは管理人の庭だけに（招かれた庭は 403 `operator_only`）。`GET /api/auth/me` の応答に `operator` を追加。`POST /api/posts` は不変（ADR-0011）。
 - 2026-11-24 届け方「リンクで渡す」（`/積む#post=<JSON>`）を追加。body の形は `POST /api/posts` と同じで、API は不変（ADR-0009）。
 - 2026-09-11 `tags` の上限を 20 → **99 個**に（D1 の bound parameter 100 − タグ解決の `user_id` 1 個。#57）。他は不変。

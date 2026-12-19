@@ -4,6 +4,9 @@ SQLite / D1 前提。`user` の 1 行が 1 つの庭で、どの表も `user_id`
 作られた庭（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)）。
 本文とメタデータを分離できる設計にしておく（暗号化と可視化の両立 → [security.md](security.md)）。
 
+2026-12-17 更新: **送り側の登録**（[ADR-0012](adr/0012-workers-prove-who-they-are.md)。`drizzle/0008_senders.sql` は追加だけ ——
+葉テーブル `sender` と UNIQUE index 1 本）。
+
 2026-11-29 更新: **招待**（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)。`drizzle/0007_invites.sql` は追加だけ ——
 葉テーブル `invite` と、`user` に NULLABLE の `invited_at` と index 2 つ。再構築なしを生成 SQL・`migrations.test.ts`・e2e の D1 の
 写しへの適用（前後で行数一致）で確認）。`invited_at` が NULL の行が管理人の庭で、部分 unique index `user_operator_unq` が 1 行に限る。
@@ -50,6 +53,7 @@ SQLite / D1 前提。`user` の 1 行が 1 つの庭で、どの表も `user_id`
 user 1───* credential        (WebAuthn パスキー)
 user 1───* session           (失効可能なサーバ側セッション)
 user 1───* api_token         (API 自動投稿用 PAT。管理人の庭だけ)
+user 1───* sender            (PAT の代わりに身元で積む Worker。管理人の庭だけ)
 user 1───* post
 post *───* tag   (post_tags 中間テーブル)
 tag  1───* tag_alias
@@ -116,6 +120,23 @@ WebAuthn の challenge は **テーブルを持たない**（署名付き 5 分 
 - token 形式: **`kokemusu_pat_` ＋ base64url(32 バイト乱数)**。発行時に **一度だけ** 返す。接頭辞は grep 用であって保護ではない（public リポの push protection は検知しない）。
 - `PAT_PEPPER` は Worker Secret（`.dev.vars` にはローカル用の別値）。**最初の token 発行より前に設定**し、以後変えない（変えると全 token 無効）。
 - 発行・一覧・失効は **セッション必須**（PAT で PAT は作れない）かつ **管理人の庭だけ**（招かれた庭は 403 `operator_only`、ADR-0011）。他人の id への失効は 404（存在を漏らさない）。
+
+### sender（送り側の登録）
+PAT を預からずに自分の身元で積む Cloudflare の Worker（[ADR-0012](adr/0012-workers-prove-who-they-are.md)）。PAT の送り側はここに載らない。
+
+| カラム | 型 | 備考 |
+| --- | --- | --- |
+| id | text (uuid) | PK。一覧と `DELETE /api/senders/:id` に使う公開 id |
+| user_id | text | FK → user（cascade） |
+| name | text | 管理人が付けるラベル（例: `mazuoboeru`） |
+| issuer | text | トークンの `iss`。`https://oidc.cloudflare.com/accounts/<アカウント ID>` |
+| subject | text | トークンの `sub`。`worker:<Worker ID>`。Preview とローカル開発の形は登録できない |
+| scopes | text | JSON 配列。`["post:write"]` のみ |
+| created_at | integer | |
+| last_used_at | integer? | 1 時間に 1 回までしか書かない（`api_token` と同じ） |
+
+- **行がある ＝ 積める**。登録を外すと行を消す。秘密を持たないので、`api_token` のように失効の記録を残さない。
+- `(issuer, subject)` は庭をまたいで UNIQUE（1 つの Worker が積む先は 1 つの庭）。
 
 ### invite（招待）
 管理人が知り合いに渡す、庭を 1 つ作れる使い捨てのリンク（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)）。
@@ -276,3 +297,4 @@ PRAGMA 無しを固定。リハーサルは `.wrangler/e2e` の写しで 0004 �
 - `session(user_id)` / `session(expires_at)` ── 失効・期限切れ掃除。
 - `api_token(token_hash)` UNIQUE ── 認証のホットパス（1 点読み）。
 - `api_token(user_id, revoked_at)` ── 設定画面の一覧。
+- `sender(issuer, subject)` UNIQUE ── 認証のホットパス（1 点読み）。`user_id` には張らない（数行の表）。

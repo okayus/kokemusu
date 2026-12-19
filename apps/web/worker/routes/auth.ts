@@ -353,7 +353,7 @@ export const authRoutes = new Hono<Env>()
     await revokeSession(c);
     return c.json({});
   })
-  // whoami — the one auth route a PAT may read (the sender's smoke test:
+  // whoami — the one auth route a Bearer may read (the sender's smoke test:
   // `curl -H "Authorization: Bearer …" /api/auth/me`). Reachable without a
   // session, hence the same per-IP budget as the protected group; the SPA's
   // cookie path is unchanged (401 when anonymous).

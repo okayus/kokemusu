@@ -24,8 +24,9 @@
 //
 // Deliberately NOT here — all leaf tables, addable later without a rebuild:
 // `tag_alias` (Phase 2), `attachment` (Phase 4). `api_token` joined in 0002
-// exactly that way (additive: one CREATE TABLE + two indexes), and `invite` in
-// 0007 with `user.invited_at` as a NULLABLE column beside it (ADR-0011); `deleted_at`
+// exactly that way (additive: one CREATE TABLE + two indexes), `invite` in
+// 0007 with `user.invited_at` as a NULLABLE column beside it (ADR-0011), and
+// `sender` in 0008 (ADR-0012); `deleted_at`
 // left `post` in 0003 the other safe way (DROP INDEX → ALTER TABLE DROP COLUMN),
 // and `title` (the 見出し, retired by ADR-0006) in 0005 the same way — no index
 // covered it, so the one DROP COLUMN was the whole migration.
@@ -160,6 +161,33 @@ export const apiToken = sqliteTable(
     // The settings list.
     index("api_token_user_id_revoked_at_idx").on(t.userId, t.revokedAt),
   ],
+);
+
+/**
+ * 送り側の登録 (CONTEXT.md, ADR-0012): a Cloudflare Worker that may create 苔片
+ * by proving who it is, with no PAT to hold. `issuer` and `subject` are the
+ * `iss` and `sub` of its OIDC tokens, compared whole. None of it is a secret,
+ * so 登録を外す deletes the row instead of marking it dead. A leaf table.
+ */
+export const sender = sqliteTable(
+  "sender",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    // User-chosen label, e.g. "mazuoboeru".
+    name: text("name").notNull(),
+    issuer: text("issuer").notNull(),
+    subject: text("subject").notNull(),
+    // JSON array of Scope (core/pat.ts), as in api_token.
+    scopes: text("scopes").notNull(),
+    createdAt: integer("created_at").notNull(),
+    // Throttled to ≤ 1 write per hour, as in api_token.
+    lastUsedAt: integer("last_used_at"),
+  },
+  // The auth hot path, and the rule that one Worker posts into one 庭.
+  (t) => [uniqueIndex("sender_issuer_subject_unq").on(t.issuer, t.subject)],
 );
 
 /**

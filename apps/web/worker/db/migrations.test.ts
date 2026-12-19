@@ -129,6 +129,15 @@ describe("drizzle migrations", () => {
     ]);
   });
 
+  it("0008 adds the sender table and its index, and nothing else", () => {
+    const path = Object.keys(migrations).find((p) => p.endsWith("/0008_senders.sql"));
+    expect(path, "0008_senders.sql is missing").toBeDefined();
+    expect(statementsOf(migrations[path ?? ""] ?? "")).toEqual([
+      "CREATE TABLE `sender` ( `id` text PRIMARY KEY NOT NULL, `user_id` text NOT NULL, `name` text NOT NULL, `issuer` text NOT NULL, `subject` text NOT NULL, `scopes` text NOT NULL, `created_at` integer NOT NULL, `last_used_at` integer, FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE cascade )",
+      "CREATE UNIQUE INDEX `sender_issuer_subject_unq` ON `sender` (`issuer`,`subject`)",
+    ]);
+  });
+
   /**
    * 0004 is the rebuild on record (ADR-0005), pinned in the order that keeps
    * the data: the `post_tags` links are copied into a plain table BEFORE the

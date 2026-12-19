@@ -67,6 +67,7 @@ import {
   type TagSummary,
 } from "./posts-api";
 import { isEmptyChange, retagReceipt, retagSentence, type RetagChange } from "./retag";
+import { listSenders, registerSender, removeSender, type SenderSummary } from "./senders-api";
 import { togglePair, toggleStone } from "./stones";
 import { TagField } from "./TagField";
 import { TagGraphSection } from "./TagGraph";
@@ -92,6 +93,9 @@ const fmtDate = (ms: number | null) => (ms === null ? "—" : dateFmt.format(new
  * (features.md §1).
  */
 type Notice = { text: string; action?: { label: string; run: () => void } };
+
+/** Where a 送り側 finds its Issuer and Subject (docs/senders.md). */
+const SENDERS_URL = "https://github.com/okayus/kokemusu/blob/main/docs/senders.md";
 
 /** What the edit form's date fields mean: the days as they are, lengthened or moved here. */
 const EDIT_DAYS_HINT =
@@ -497,7 +501,7 @@ function AuthedView(props: {
         <DevicesSection />
       </details>
       {/* What a 庭 can do depends on whose it is (ADR-0011): the 管理人's alone
-          makes 招待 and PATs; a 招かれた庭 can leave. */}
+          makes 招待 and PATs and registers 送り側; a 招かれた庭 can leave. */}
       {props.user.operator ? (
         <>
           <details className="panel">
@@ -507,6 +511,10 @@ function AuthedView(props: {
           <details className="panel">
             <summary>API トークン（PAT）</summary>
             <TokensSection />
+          </details>
+          <details className="panel">
+            <summary>送り側の Worker（OIDC）</summary>
+            <SendersSection />
           </details>
         </>
       ) : (
@@ -1699,6 +1707,163 @@ function TokensSection() {
           onClose={(confirmed) => {
             setRevoking(null);
             if (confirmed) void run(() => revokeToken(revoking.id));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * 送り側の登録（features.md §7、ADR-0012）: Cloudflare の Worker を身元で登録 → 一覧 →
+ * 登録を外す。身元は秘密ではないので、PAT のような一度きりの表示は無い。
+ */
+function SendersSection() {
+  const [senders, setSenders] = useState<SenderSummary[] | null>(null);
+  // The 送り側 waiting in the confirm dialog, which is mounted only then.
+  const [removing, setRemoving] = useState<SenderSummary | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setSenders(await listSenders());
+    } catch (e) {
+      setError(describeApiError(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const run = async (fn: () => Promise<unknown>): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await reload();
+      return true;
+    } catch (e) {
+      setError(describeApiError(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="hint">
+        Cloudflare の Worker が、合言葉を預からずに<strong>自分として</strong>苔片を積むための登録。どの Worker
+        かは Cloudflare の署名で確かめる。スコープは post:write（投稿のみ — タイムラインの閲覧はできない）。Issuer と
+        Subject の調べ方は
+        <a href={SENDERS_URL} target="_blank" rel="noopener noreferrer">
+          送り側向けの契約
+        </a>
+        にある。
+      </p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const data = new FormData(form);
+          const field = (name: string) => String(data.get(name) ?? "").trim();
+          void run(() =>
+            registerSender({
+              name: field("senderName"),
+              issuer: field("senderIssuer"),
+              subject: field("senderSubject"),
+            }),
+          ).then((ok) => ok && form.reset());
+        }}
+      >
+        <div className="field">
+          <label htmlFor="senderName">送り側の名前</label>
+          <input
+            id="senderName"
+            name="senderName"
+            required
+            maxLength={100}
+            autoComplete="off"
+            placeholder="mazuoboeru など"
+          />
+        </div>
+        {/* The patterns are worker/core/oidc.ts's, with room for a pasted space. */}
+        <div className="field">
+          <label htmlFor="senderIssuer">Issuer</label>
+          <input
+            id="senderIssuer"
+            name="senderIssuer"
+            required
+            pattern="\s*https://oidc\.cloudflare\.com/accounts/[0-9a-f]{32}\s*"
+            title="https://oidc.cloudflare.com/accounts/ に続けて 32 桁のアカウント ID"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="https://oidc.cloudflare.com/accounts/…"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="senderSubject">Subject</label>
+          <input
+            id="senderSubject"
+            name="senderSubject"
+            required
+            pattern="\s*worker:[0-9a-f]{32}\s*"
+            title="worker: に続けて 32 桁の Worker ID"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="worker:…"
+          />
+        </div>
+        <button type="submit" disabled={busy}>
+          登録する
+        </button>
+      </form>
+      {senders === null ? (
+        <p className="quiet">…</p>
+      ) : senders.length === 0 ? (
+        <p className="quiet">まだ登録はありません。</p>
+      ) : (
+        <ul className="tokens senders">
+          {senders.map((s) => (
+            <li key={s.id}>
+              <div>
+                <strong>{s.name}</strong>
+              </div>
+              <p className="hint">
+                {s.issuer}
+                <br />
+                {s.subject}
+              </p>
+              <p className="hint">
+                登録 {fmtDate(s.createdAt)} ／ 最終使用 {fmtDate(s.lastUsedAt)}
+              </p>
+              <button type="button" disabled={busy} onClick={() => setRemoving(s)}>
+                登録を外す
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {removing !== null && (
+        <ConfirmDialog
+          labelId="confirm-remove-sender"
+          message={
+            <>
+              <strong>送り側「{removing.name}」の登録を外します。</strong>
+              この Worker からの投稿は 401 で断られます。登録し直せば戻ります。
+            </>
+          }
+          action="登録を外す"
+          onClose={(confirmed) => {
+            setRemoving(null);
+            if (confirmed) void run(() => removeSender(removing.id));
           }}
         />
       )}

@@ -398,9 +398,9 @@ async function resolveTagRows(
 
 export const postRoutes = new Hono<Env>()
   // -------------------------------------------------------------- create (苔片を積む)
-  // The one PAT-reachable domain route (features.md §7): a session passes the
-  // scope gate untouched, a PAT needs post:write. The body is identical for
-  // both — nothing in it says who sent it (ADR-0002).
+  // The one Bearer-reachable domain route (features.md §7): a session passes the
+  // scope gate untouched, a Bearer needs post:write. The body is identical for
+  // all — nothing in it says who sent it (ADR-0002).
   .post("/", requireScope("post:write"), async (c) => {
     const key = await getBodyKey(c.env);
     if (!key) return fail(c, "encryption_not_configured");

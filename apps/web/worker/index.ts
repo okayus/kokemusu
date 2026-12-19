@@ -9,6 +9,7 @@ import { authRoutes } from "./routes/auth";
 import { gardenRoutes } from "./routes/gardens";
 import { inviteRoutes } from "./routes/invites";
 import { postRoutes } from "./routes/posts";
+import { senderRoutes } from "./routes/senders";
 import { statsRoutes } from "./routes/stats";
 import { tagRoutes } from "./routes/tags";
 import { tokenRoutes } from "./routes/tokens";
@@ -49,9 +50,9 @@ api.route("/auth", authRoutes);
 //
 //   apiRateLimit   per-IP, before auth — a Bearer guess must be throttled
 //                  before it can spend a sha256 + D1 read
-//   requireAuth    session or PAT (PAT judged first)
-//   /posts         the PAT-reachable router; gates per method inside
-//   requireSession everything registered BELOW is cookie-only — a PAT stops
+//   requireAuth    session or Bearer (Bearer judged first)
+//   /posts         the Bearer-reachable router; gates per method inside
+//   requireSession everything registered BELOW is cookie-only — a Bearer stops
 //                  with 403 session_required, and new routes added down here
 //                  are session-only by default (fail closed, not fail open)
 const protectedApi = new Hono<Env>();
@@ -60,6 +61,7 @@ protectedApi.use("*", requireAuth);
 protectedApi.route("/posts", postRoutes);
 protectedApi.use("*", requireSession);
 protectedApi.route("/tokens", tokenRoutes);
+protectedApi.route("/senders", senderRoutes);
 protectedApi.route("/stats", statsRoutes);
 protectedApi.route("/tags", tagRoutes);
 // ADR-0011: 招待 (the 管理人's 庭 only) and the 招かれた庭 they made.
