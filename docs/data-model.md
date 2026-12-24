@@ -111,7 +111,7 @@ WebAuthn の challenge は **テーブルを持たない**（署名付き 5 分 
 | user_id | text | FK → user（cascade） |
 | name | text | 利用者が付けるラベル（例: `mazuoboeru`） |
 | token_hash | text | `sha256(token + PAT_PEPPER)` の hex。**UNIQUE**。生の token は保存しない |
-| scopes | text | JSON 配列。MVP は `["post:write"]` のみ（`post:read` は必要になったら） |
+| scopes | text | JSON 配列。`["post:write"]` のみ（庭を読む口は PAT に足さない — [ADR-0013](adr/0013-agents-act-within-a-grant.md)） |
 | created_at | integer | |
 | last_used_at | integer? | 1 時間に 1 回までしか書かない（D1 書き込み抑制） |
 | expires_at | integer? | null = 無期限（送り側が常駐 Worker なら無期限、人間の CLI なら 90 日など） |
