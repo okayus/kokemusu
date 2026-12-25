@@ -4,6 +4,9 @@ SQLite / D1 前提。`user` の 1 行が 1 つの庭で、どの表も `user_id`
 作られた庭（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)）。
 本文とメタデータを分離できる設計にしておく（暗号化と可視化の両立 → [security.md](security.md)）。
 
+2026-12-25 更新: **エージェントの許可**（[ADR-0013](adr/0013-agents-act-within-a-grant.md)）。D1 の表は増えず、migration も無い。
+許可とトークンの記録は [KV](#kv許可の記録) に置く。`post.updated_at` は、書き換えのたびに必ず進むようにした。
+
 2026-12-17 更新: **送り側の登録**（[ADR-0012](adr/0012-workers-prove-who-they-are.md)。`drizzle/0008_senders.sql` は追加だけ ——
 葉テーブル `sender` と UNIQUE index 1 本）。
 
@@ -61,6 +64,8 @@ post 1───* attachment        (将来)
 invite                       (招待。どの表も参照せず、参照されない)
 ```
 
+D1 の外に、エージェントの許可の記録がある（[KV](#kv許可の記録)）。
+
 ## テーブル定義（案）
 
 ### user
@@ -103,7 +108,7 @@ WebAuthn の challenge は **テーブルを持たない**（署名付き 5 分 
 | created_at | integer | |
 
 ### api_token（API 自動投稿用 PAT）
-別アプリ / CLI / エージェントが **自分として** `POST /api/posts` するための personal access token（[features.md](features.md) §7、`cloudflare-workers-pat-bearer-auth`）。
+別アプリ / CLI が **自分として** `POST /api/posts` するための personal access token（[features.md](features.md) §7、`cloudflare-workers-pat-bearer-auth`）。
 
 | カラム | 型 | 備考 |
 | --- | --- | --- |
@@ -164,7 +169,7 @@ PAT を預からずに自分の身元で積む Cloudflare の Worker（[ADR-0012
 | kind | text? | **向き**（[CONTEXT.md](../CONTEXT.md)）: `input` / `output` / `both`。null ＝ 未分類（既存行・付けなかった苔片）。平文メタデータ（総草の色相） |
 | thickness | integer? | **厚み**（[CONTEXT.md](../CONTEXT.md)、[ADR-0007](adr/0007-spanning-post-amount-is-days-times-thickness.md)、✅ 2026-09-09 `0006` の再構築で追加）: 続く苔片の 1〜100（%）。**NULL ⇔ 単日**で、CHECK `(first_day = last_day) = (thickness IS NULL)`・`thickness IS NULL OR thickness BETWEEN 1 AND 100`（`first_day <= last_day` も同時に刻む）が DB でも守る。平文メタデータ。量 ＝ 日数 × 厚み は読むときに出し、保存しない |
 | created_at | integer | epoch ms。**投稿した瞬間**（他テーブルと同じ意味）。時刻を持つ唯一の列で、§5 の時間帯分布の出どころ。画面が時刻を出すのは `first_day = last_day = dayKey(created_at)` の苔片だけ |
-| updated_at | integer | |
+| updated_at | integer | epoch ms。最後に書き換えた瞬間。書き換えのたびに必ず進む（同じミリ秒なら ＋1）。エージェントの編集は、見たときの値と一致するときだけ通る（[ADR-0013](adr/0013-agents-act-within-a-grant.md)） |
 
 > `deleted_at` は無い。[ADR-0003](adr/0003-post-delete-is-physical.md)（削除は物理削除）で書き手が消え、
 > `0003_drop_post_deleted_at` が `DROP INDEX` → `ALTER TABLE ... DROP COLUMN` の 2 文で列ごと落とした
@@ -216,6 +221,22 @@ PAT を預からずに自分の身元で積む Cloudflare の Worker（[ADR-0012
 | kind | text | `image` 等 |
 | url / blob_key | text | 保存先参照 |
 | created_at | integer | |
+
+## KV（許可の記録）
+
+KV `OAUTH_KV` に置くのは、AI エージェントへの許可（[features.md](features.md) §9、[ADR-0013](adr/0013-agents-act-within-a-grant.md)）の記録だけで、日記は置かない。
+キーと値の形は `@cloudflare/workers-oauth-provider`（1.5）が決め、書くのもライブラリだけ。苔むすが直に読むのは、トークンの口の門
+（`middleware/token-gate.ts`）が引く `grant:` と `token:` だけなので、ライブラリの版を上げるときはそこを確かめる。
+
+| キー | 値 | 消えるとき |
+| --- | --- | --- |
+| `grant:<user_id>:<許可の id>` | 許可 1 つ: クライアント ID、許した範囲、同意画面に出した名前・ドメイン・送り先、日時、いま使えるコードか更新トークンのハッシュ | 取り消したとき。エージェントが受け取らないまま 10 分。使われないまま 30 日 |
+| `token:<user_id>:<許可の id>:<sha256>` | アクセストークン 1 本: 範囲と期限 | 許可を取り消したとき。1 時間 |
+| `client:<クライアント ID>` | 管理人が発行したクライアント ID の名前とリダイレクト URI | 設定画面で削除したとき |
+| `cimd:v2:<sha256>` | 公開されているクライアント ID の控え（相手が落ちているときに使う） | 最後に取れてから 1 日 |
+
+- コードとトークンは `<user_id>:<許可の id>:<乱数>` の形で、KV にはハッシュだけを置く。
+- D1 のバックアップにも Time Travel にも入らない。失えば、エージェントをつなぎ直す。
 
 ## 集計（可視化用クエリの素）
 

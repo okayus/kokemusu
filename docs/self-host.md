@@ -51,10 +51,10 @@
 | Root directory（詳細設定の「パス」） | `apps/web` |
 | Build command | `pnpm install --frozen-lockfile && pnpm run build` |
 | Deploy command | `pnpm exec wrangler d1 migrations apply kokemusu-db --remote && pnpm exec wrangler deploy` |
-| API トークン（詳細設定） | 「新しいトークンを作成する」。migrate が `Authentication error [code: 10000]` で落ちたら、そのトークンに D1 Edit を足す |
+| API トークン（詳細設定） | 「新しいトークンを作成する」。migrate が `Authentication error [code: 10000]` で落ちたら、そのトークンに D1 Edit を足す。deploy が KV を作るところで落ちたら、Workers KV Storage Edit を足す |
 | 非本番ブランチのビルド | OFF |
 
-**手元から**: `pnpm run db:migrate:prod && pnpm run deploy`
+**手元から**: `pnpm run db:migrate:prod && pnpm run deploy`。初回は `wrangler.jsonc` に、作った KV の `id` が書き足される（commit しても戻してもよい）。
 
 どちらでも、`curl https://<RP_ID>/health` が `{"status":"ok"}` を返せばデプロイできている。
 
@@ -80,10 +80,12 @@
 ## 6. 使い続ける
 
 - **更新**: 本家の `main` を fork に取り込んで push する。Workers Builds が migration とデプロイを済ませる（手元からなら 3 を打ち直す）。
-- **戻す**: D1 の Time Travel で、Free なら 7 日、Paid なら 30 日前まで戻せる。もっと長く持つなら `pnpm exec wrangler d1 export kokemusu-db --remote --output <file>` で dump を取る。本文は暗号文のまま入るので、読むには同じ `BODY_KEY` が要る。
+- **戻す**: D1 の Time Travel で、Free なら 7 日、Paid なら 30 日前まで戻せる。もっと長く持つなら `pnpm exec wrangler d1 export kokemusu-db --remote --output <file>` で dump を取る。本文は暗号文のまま入るので、読むには同じ `BODY_KEY` が要る。エージェントの許可（KV）はどちらにも入らないので、失えばつなぎ直す。
 - **パスキーを全部失くした**: `INITIAL_REGISTRATION_TOKEN` をもう一度入れて 5 の登録をやり直す。既存の庭にパスキーが足され、苔片はそのまま残る。終わったら消す。
-- **無料枠**: Workers は 1 日 10 万リクエスト、D1 は 1 日に読み 500 万行・書き 10 万行（UTC 0 時に戻る）。1 人の日記なら十分に収まる。
+- **無料枠**: Workers は 1 日 10 万リクエスト、D1 は 1 日に読み 500 万行・書き 10 万行、KV は 1 日に読み 10 万回・書き込み 1,000 回（UTC 0 時に戻る）。1 人の日記なら十分に収まる。
 - **API で投稿する**: [senders.md](senders.md)。
+- **AI エージェントをつなぐ**: 設定の「エージェント（MCP）」に出る URL を、エージェントの MCP の設定に入れる（[features.md](features.md) §9）。
+  許可の記録を置く KV（`<name>-oauth-kv`）は最初のデプロイが作るので、用意するものは無い。「読む」を許すと、本文の平文がエージェントの事業者に渡る。
 - **知り合いを招く**: 設定の「招待（知り合いの庭）」で使い捨てのリンクを作って渡すと、相手は自分の庭を 1 つ作れる（[ADR-0011](adr/0011-invite-acquaintances-into-gardens.md)）。
   庭どうしは互いに見えないが、管理人は仕組み上ほかの庭の本文も読める立場にあり、無料枠も全部の庭で分け合う。
 

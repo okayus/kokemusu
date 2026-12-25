@@ -20,6 +20,7 @@
   - Cloudflare Workers でも Node でも動く ＝ **デプロイ先を後で選べる**。これが今回の肝。
 - バリデーション: Zod（型と実行時検証を一致させる）。
 - 認証: `@simplewebauthn/server`（パスキー、single-user）。API 自動投稿は PAT か、Worker の OIDC トークン（どちらも Bearer）。詳細は [security.md](security.md)。
+- AI エージェントの口: MCP（`@modelcontextprotocol/server`、stateless）を、OAuth 2.1 の許可（`@cloudflare/workers-oauth-provider`）で開ける（[ADR-0013](adr/0013-agents-act-within-a-grant.md)）。
 
 ## データベース
 
@@ -28,6 +29,7 @@
   - Cloudflare: **D1**（SQLite 互換）。
 - ORM: **Drizzle**（関数志向・型安全・SQLite/D1 両対応）。または生 SQL ＋ 薄いヘルパ。
 - マイグレーション管理（Drizzle Kit など）。
+- 例外は AI エージェントの許可の記録で、Workers KV に置く。OAuth のライブラリが KV を前提にしているためで、案B（Docker）では別の実装が要る。
 
 ## デプロイ方式 ── ✅ 決定: 案A（Cloudflare Workers + D1）
 
