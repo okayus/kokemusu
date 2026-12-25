@@ -44,7 +44,7 @@
 - ログイン試行のレート制限・一時ロック（`cloudflare-workers-bot-scan-defense`）。ログイン履歴の記録。
 - **API 自動投稿は PAT（Bearer）**: 苔むすが発行し、送り側が保持。`sha256(token + PAT_PEPPER)` だけ保存、スコープ `post:write`、セッションのみが発行・失効できる。詳細は [features.md](features.md) §7 / [data-model.md](data-model.md) `api_token`。
 - **送り側が Cloudflare の Worker なら OIDC トークンでも受ける**（[ADR-0012](adr/0012-workers-prove-who-they-are.md)）: 管理人が登録した身元（`iss` と `sub`）に、Cloudflare が署名した 5 分の JWT だけを受ける。届く先は PAT と同じ。5 分以内の使い回しは防いでいない。トークンも、トークンを含むライブラリのエラー文もログに出さない。
-- **AI エージェントは許可（OAuth 2.1）で受ける**（[ADR-0013](adr/0013-agents-act-within-a-grant.md)、[features.md](features.md) §9）: 認可サーバーも苔むす自身で、実装は `@cloudflare/workers-oauth-provider`（認可コード ＋ PKCE S256）。許可を出せるのは管理人の庭のセッションだけで、PAT でも Worker の身元でもエージェントのトークンでも出せない。エージェントのトークンは `/mcp` でだけ通り（`/api` は 401）、要求のたびに、許した範囲と、庭が管理人のものであることを確かめる。PAT と Worker の身元には「読む」も「編集する」も足さない。
+- **AI エージェントは許可（OAuth 2.1）で受ける**（[ADR-0013](adr/0013-agents-act-within-a-grant.md)、[features.md](features.md) §9）: 認可サーバーも苔むす自身で、実装は `@cloudflare/workers-oauth-provider`（認可コード ＋ PKCE S256）。許可を出せるのは管理人の庭のセッションだけで、PAT でも Worker の身元でもエージェントのトークンでも出せない。エージェントのトークンは `/mcp` でだけ通り（`/api` は 401）、要求のたびに、許可が残っていること、許した範囲、庭が管理人のものであることを確かめる。PAT と Worker の身元には「読む」も「編集する」も足さない。
 - **クライアント ID の URL を、言われるままに取りに行かない**（ADR-0013）: ライブラリは、渡されたクライアント ID が URL なら、だれの要求でもそこへ取りに行って KV に書く。そこで、同意画面の中身は管理人のセッションでだけ読み（`routes/grants.ts`）、トークンの口では、コードかトークンが苔むすの発行したものかを先に確かめる（`middleware/token-gate.ts`）。取りに行く先は公開のインターネットだけ（`wrangler.jsonc` の `global_fetch_strictly_public`）。
 - ⚠️ **許可の取り消しは、すぐには行き渡らないことがある**: KV の反映に 60 秒以上かかることがあり、そのあいだは取り消した許可がまだ通る拠点がある。KV には「変わっていなければ書く」操作が無いので、取り消しとエージェントの更新がちょうど重なると、消した許可が書き戻ることもある。1 分ほどおいて設定の一覧を開き直し、消えていることを確かめる。
 

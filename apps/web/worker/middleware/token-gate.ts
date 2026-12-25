@@ -4,26 +4,26 @@
 // first: only what 苔むす issued goes through, under the client_id it was issued
 // to. That it is live, and proven by PKCE, stays the library's to check.
 
-import type { Grant, Token } from "@cloudflare/workers-oauth-provider";
+import type { Token } from "@cloudflare/workers-oauth-provider";
 import { createMiddleware } from "hono/factory";
 import { grantRefOf } from "../core/grant";
 import { sha256Hex } from "../core/pat";
+import { grantRecord } from "../lib/oauth";
 import type { Env } from "../types";
 
 /** The client_id a code or a token was issued to; null when it is none of ours. */
 async function issuedTo(kv: KVNamespace, credential: string): Promise<string | null> {
   const ref = grantRefOf(credential);
   if (ref === null) return null;
-  // Keys and records as the library 1.5 writes them.
-  const under = `${ref.userId}:${ref.grantId}`;
-  const grant = await kv.get<Grant>(`grant:${under}`, { type: "json" });
+  const grant = await grantRecord(kv, ref);
   if (grant === null) return null;
   const hash = await sha256Hex(credential);
   if ([grant.authCodeId, grant.refreshTokenId, grant.previousRefreshTokenId].includes(hash)) {
     return grant.clientId;
   }
-  // An access token, which comes here only to be revoked.
-  const token = await kv.get<Token>(`token:${under}:${hash}`, { type: "json" });
+  // An access token, which comes here only to be revoked. The key is the library's too.
+  const key = `token:${ref.userId}:${ref.grantId}:${hash}`;
+  const token = await kv.get<Token>(key, { type: "json" });
   return token?.grant.clientId ?? null;
 }
 

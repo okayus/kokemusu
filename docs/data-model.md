@@ -225,8 +225,8 @@ PAT を預からずに自分の身元で積む Cloudflare の Worker（[ADR-0012
 ## KV（許可の記録）
 
 KV `OAUTH_KV` に置くのは、AI エージェントへの許可（[features.md](features.md) §9、[ADR-0013](adr/0013-agents-act-within-a-grant.md)）の記録だけで、日記は置かない。
-キーと値の形は `@cloudflare/workers-oauth-provider`（1.5）が決め、書くのもライブラリだけ。苔むすが直に読むのは、トークンの口の門
-（`middleware/token-gate.ts`）が引く `grant:` と `token:` だけなので、ライブラリの版を上げるときはそこを確かめる。
+キーと値の形は `@cloudflare/workers-oauth-provider`（1.5）が決め、書くのもライブラリだけ。苔むすが直に読むのは、許可が残っているかを見る
+`grant:`（`lib/oauth.ts`）と、トークンの口の門が引く `token:`（`middleware/token-gate.ts`）だけなので、ライブラリの版を上げるときはこの 2 つを確かめる。
 
 | キー | 値 | 消えるとき |
 | --- | --- | --- |

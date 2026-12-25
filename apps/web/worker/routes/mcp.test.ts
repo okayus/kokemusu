@@ -327,12 +327,14 @@ describe("/mcp", () => {
     expect(answer.result?.tools?.map((t) => t.name)).toEqual(["create_post"]);
   });
 
-  it("closes once the 許可 is taken back", async () => {
-    const { env } = world();
+  it("closes once the 許可 is taken back, to a token KV did not list yet as well", async () => {
+    const { env, entries } = world();
     const { access_token } = await newTokens(env);
-    const oauth = oauthApi(env);
-    const [grant] = (await oauth.listUserGrants(GARDEN)).items;
-    await oauth.revokeGrant(grant?.id ?? "", GARDEN);
+    const [grant] = (await oauthApi(env).listUserGrants(GARDEN)).items;
+    const list = () => Promise.resolve({ keys: [], list_complete: true });
+    const OAUTH_KV = { ...env.OAUTH_KV, list } as unknown as KVNamespace;
+    await oauthApi({ ...env, OAUTH_KV }).revokeGrant(grant?.id ?? "", GARDEN);
+    expect([...entries.keys()].filter((key) => key.startsWith("token:"))).toHaveLength(1);
     expect((await rpc(env, access_token, "tools/list")).status).toBe(401);
   });
 

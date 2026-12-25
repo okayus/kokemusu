@@ -12,7 +12,7 @@ import { grantRefOf, grantScopes } from "../core/grant";
 import { createDb } from "../db";
 import { user } from "../db/schema";
 import { fail } from "../lib/errors";
-import { authorizationServer, mcpUrl } from "../lib/oauth";
+import { authorizationServer, grantRecord, mcpUrl } from "../lib/oauth";
 import { toolServer, type Grantee } from "../mcp/tools";
 import { noStore } from "../middleware/no-store";
 import { apiRateLimit } from "../middleware/rate-limit";
@@ -26,14 +26,18 @@ const MAX_TOKEN_REQUEST_BYTES = 16 * 1024;
 type Held = Pick<Grantee, "userId" | "scopes">;
 
 /**
- * The 許可 an access token stands for, or null. That its 庭 is there and is the
- * 管理人's is read on every call, as for a PAT, not assumed from when it was granted.
+ * The 許可 an access token stands for, or null. The library goes by the token's
+ * own record, and that can outlive the 許可: taking one back finds its tokens by
+ * a KV list, which misses what was issued in the last minute or so. So the 許可
+ * must be there as well. That its 庭 is there and is the 管理人's is read on every
+ * call, as for a PAT, not assumed from when it was granted.
  */
 async function heldBy(env: Bindings, token: string) {
   // Junk costs no read of KV.
-  if (grantRefOf(token) === null) return null;
+  const ref = grantRefOf(token);
+  if (ref === null) return null;
   const valid = await authorizationServer(env).validateToken(mcpUrl(env.ORIGIN), token, env);
-  if (valid === null) return null;
+  if (valid === null || (await grantRecord(env.OAUTH_KV, ref)) === null) return null;
   const { userId, scope, audience, expiresAt } = valid;
   const [garden] = await createDb(env.DB)
     .select({ id: user.id })
