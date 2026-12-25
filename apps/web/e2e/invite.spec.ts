@@ -133,10 +133,11 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
     expect(invitedAt[0]?.invited_at).toBeGreaterThan(0);
     expect(queryRows("SELECT id FROM invite")).toHaveLength(0);
 
-    // Its settings: passkeys and the way out — no 招待, no PAT, no 送り側.
+    // Its settings: passkeys and the way out — no 招待, no エージェント, no PAT, no 送り側.
     await expect(panelOf(guest, "パスキー（端末）")).toHaveCount(1);
     await expect(panelOf(guest, "この庭を消す")).toHaveCount(1);
     await expect(panelOf(guest, "招待（知り合いの庭）")).toHaveCount(0);
+    await expect(panelOf(guest, "エージェント（MCP）")).toHaveCount(0);
     await expect(panelOf(guest, "API トークン（PAT）")).toHaveCount(0);
     await expect(panelOf(guest, "送り側の Worker（OIDC）")).toHaveCount(0);
     // Its 庭 starts empty: the 管理人's 苔片 is nowhere on its screen.
@@ -182,7 +183,8 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
     expect(creds).toHaveLength(1);
     const credDelete = await call(guest, "DELETE", `/api/auth/credentials/${encodeURIComponent(opCredId)}`);
     expect(credDelete.status).not.toBe(200);
-    // PATs, 送り側, 招待 and the list of 庭 are the 管理人's alone; another 庭 is not found.
+    // PATs, 送り側, 許可, Client IDs, 招待 and the list of 庭 are the 管理人's alone;
+    // another 庭 is not found.
     for (const [method, path] of [
       ["GET", "/api/tokens"],
       ["POST", "/api/tokens"],
@@ -190,6 +192,13 @@ test("招待: a link makes a new 庭, the wall holds, and a 招かれた庭 can 
       ["GET", "/api/senders"],
       ["POST", "/api/senders"],
       ["DELETE", `/api/senders/${opSenderId}`],
+      ["GET", "/api/grants"],
+      ["POST", "/api/grants"],
+      ["POST", "/api/grants/request"],
+      ["DELETE", "/api/grants/some-id"],
+      ["GET", "/api/agents"],
+      ["POST", "/api/agents"],
+      ["DELETE", "/api/agents/some-id"],
       ["GET", "/api/invites"],
       ["POST", "/api/invites"],
       ["GET", "/api/gardens"],

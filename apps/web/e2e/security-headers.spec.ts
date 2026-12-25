@@ -7,10 +7,20 @@ import { expect, test } from "@playwright/test";
 // e2e runs over http, so HSTS must be absent here; its https form is fixed by
 // worker/middleware/security-headers.test.ts. `/x%0A` guards GHSA-h7mg-cq63-vhpq:
 // hono < 4.13.16 skips `app.use("*")` for a path holding a line terminator.
-// `/積む` is the door a 送り側 links to (ADR-0009) and `/招待` the page an 招待
-// opens (ADR-0011) — SPA fallbacks like any client route, named here because
-// links from outside open them.
-for (const path of ["/", "/some/client/route", "/積む", "/招待", "/x%0A", "/health", "/api/auth/me"]) {
+// `/積む` is the door a 送り側 links to (ADR-0009), `/招待` the page an 招待 opens
+// (ADR-0011) and `/authorize` where an エージェント asks for a 許可 (ADR-0013) —
+// SPA fallbacks like any client route, named here because links from outside
+// open them. `/authorize` alone keeps the window that opened it.
+for (const path of [
+  "/",
+  "/some/client/route",
+  "/積む",
+  "/招待",
+  "/authorize",
+  "/x%0A",
+  "/health",
+  "/api/auth/me",
+]) {
   test(`security headers on ${path}`, async ({ request }) => {
     const res = await request.get(path);
     const h = res.headers();
@@ -26,6 +36,9 @@ for (const path of ["/", "/some/client/route", "/積む", "/招待", "/x%0A", "/
     expect(h["x-frame-options"]).toBe("DENY");
     expect(h["x-content-type-options"]).toBe("nosniff");
     expect(h["referrer-policy"]).toBe("no-referrer");
+    expect(h["cross-origin-opener-policy"]).toBe(
+      path === "/authorize" ? "unsafe-none" : "same-origin",
+    );
     expect(h["strict-transport-security"]).toBeUndefined();
   });
 }
