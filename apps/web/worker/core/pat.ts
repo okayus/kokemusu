@@ -17,9 +17,10 @@ export const PAT_TOKEN_BYTES = 32;
 
 /**
  * Scope vocabulary — a const tuple so `Scope` is a compile-time union: a typo in
- * a requireScope() argument fails `tsc`, not silently at runtime. MVP is
- * post:write only (`post:read` 必要になったら — docs/data-model.md); renaming a
- * scope later is a DATA migration, because parseScopes drops unknown names.
+ * a requireScope() argument fails `tsc`, not silently at runtime. post:write is
+ * the whole of it: what reads or edits from outside is an エージェント, by 許可
+ * (core/grant.ts, ADR-0013). Minting gives a PAT every scope listed here.
+ * Renaming one is a DATA migration, because parseScopes drops unknown names.
  * Sessions are never scope-limited; scopes exist to keep a leaked PAT narrow.
  */
 export const SCOPES = ["post:write"] as const;

@@ -16,7 +16,7 @@ import {
 } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { decodeCursor, encodeCursor } from "../core/cursor";
+import { decodeCursor, encodeCursor, type TimelineCursor } from "../core/cursor";
 import { decryptBody, encryptBody, importBodyKey } from "../core/crypto";
 import { dayKey, isDayKey, type DayKey } from "../core/day";
 import {
@@ -83,6 +83,15 @@ export const createPostSchema = z.strictObject({
   thickness: thicknessSchema.nullable().optional(),
 });
 
+export type PostInput = z.infer<typeof createPostSchema>;
+
+/**
+ * Which rule broke an input the schema let through: a stone's name that folds
+ * to nothing, or days that make no `Stacking`. /api answers the same 400 to
+ * both; an エージェント is told which (mcp/tools.ts).
+ */
+export type Refused = "tags" | "days";
+
 // The feed's filter (features.md §3): stones and a period, AND together — one
 // wire form for three routes, the timeline (GET /), its count (GET /count) and
 // 付け替え (PATCH /), so what the reader sees narrowed is exactly what is
@@ -115,9 +124,12 @@ export const feedFilterSchema = z
   )
   .refine((q) => q.to !== "9999-12-31", "to must be a day before the end of the calendar");
 
+export const PAGE_MAX = 50;
+export const PAGE_DEFAULT = 20;
+
 // The page on top of the filter (zod 4 keeps the refinements across extend).
 export const listPostsQuerySchema = feedFilterSchema.extend({
-  limit: z.coerce.number().int().min(1).max(50).default(20),
+  limit: z.coerce.number().int().min(1).max(PAGE_MAX).default(PAGE_DEFAULT),
   cursor: z.string().min(1).max(256).optional(),
 });
 
@@ -169,25 +181,35 @@ type FeedFilter = z.infer<typeof feedFilterSchema>;
 type StoneFilter = { kind: "invalid" } | { kind: "none" } | { kind: "stones"; ids: string[] };
 
 /**
- * The stones a filter names, as ids. `?tag=` goes by its normalized name: an
- * unknown one is `none` — an empty feed, not an error, nothing to enumerate
- * against — and a blank spelling `invalid`. `?tags=` is the ids as they are
- * (an unknown id makes the set match nothing, like an unknown ?tag=; the user
- * condition in feedCondition keeps a foreign id from ever selecting foreign
- * posts). No stone at all is the empty set.
+ * The stones of these names, by their normalized spelling. One that does not
+ * exist is `none` — no 苔片 can wear the whole set: an empty feed, not an
+ * error, nothing to enumerate against — and a blank one `invalid`.
+ */
+export async function stonesByName(
+  db: Db,
+  userId: string,
+  names: readonly string[],
+): Promise<StoneFilter> {
+  const norms = [...new Set(names.map(normalizeTagName))];
+  if (norms.includes("")) return { kind: "invalid" };
+  if (norms.length === 0) return { kind: "stones", ids: [] };
+  const hits = await db
+    .select({ id: tag.id })
+    .from(tag)
+    .where(and(eq(tag.userId, userId), inArray(tag.norm, norms)));
+  return hits.length === norms.length
+    ? { kind: "stones", ids: hits.map((t) => t.id) }
+    : { kind: "none" };
+}
+
+/**
+ * The stones a filter names, as ids. `?tag=` goes by name (stonesByName).
+ * `?tags=` is the ids as they are (an unknown id makes the set match nothing,
+ * like an unknown ?tag=; the user condition in feedCondition keeps a foreign
+ * id from ever selecting foreign posts). No stone at all is the empty set.
  */
 async function resolveStones(db: Db, userId: string, filter: FeedFilter): Promise<StoneFilter> {
-  if (filter.tag !== undefined) {
-    const norm = normalizeTagName(filter.tag);
-    if (norm === "") return { kind: "invalid" };
-    const hit = (
-      await db
-        .select({ id: tag.id })
-        .from(tag)
-        .where(and(eq(tag.userId, userId), eq(tag.norm, norm)))
-    )[0];
-    return hit ? { kind: "stones", ids: [hit.id] } : { kind: "none" };
-  }
+  if (filter.tag !== undefined) return stonesByName(db, userId, [filter.tag]);
   if (filter.tags !== undefined) {
     const ids = parseTagsParam(filter.tags);
     return ids === null ? { kind: "invalid" } : { kind: "stones", ids };
@@ -233,6 +255,14 @@ export function feedCondition(
 }
 
 /**
+ * The `updated_at` of a write at `now`: later than the one it replaces, even
+ * when two writes share a millisecond. An エージェント edits only what has not
+ * changed since it looked, and this column is how that is told (ADR-0013).
+ */
+const nextUpdatedAt = (now: number): SQL<number> =>
+  sql<number>`max(${now}, ${post.updatedAt} + 1)`;
+
+/**
  * The statements of one 付け替え, in the order the batch runs them — an order
  * that keeps the filter true until the last statement: the count and the
  * touch first, new stones before any link that references them (FK), the
@@ -275,7 +305,7 @@ export function retagStatements(
     db.select({ n: count() }).from(post).where(cond),
     db
       .update(post)
-      .set({ updatedAt: input.now })
+      .set({ updatedAt: nextUpdatedAt(input.now) })
       .where(and(cond, changeCond)),
     ...input.newTags.map((t) => db.insert(tag).values(t)),
     ...input.addIds.map((id) =>
@@ -312,7 +342,7 @@ const postIdSchema = z.string().min(1).max(64);
 type TagSummary = { id: string; name: string };
 
 /** The one wire shape for a 苔片 — POST returns it, GET returns a page of it. */
-type PostItem = {
+export type PostItem = {
   id: string;
   body: string;
   bodyFormat: string;
@@ -333,7 +363,7 @@ type PostItem = {
 // Fail-closed gate on BODY_KEY (ADR-0001): unset or malformed reads as null
 // and the route answers 503 before touching a plaintext — importBodyKey never
 // logs and never throws the secret.
-const getBodyKey = (env: Env["Bindings"]) => importBodyKey(env.BODY_KEY ?? "");
+export const getBodyKey = (env: Env["Bindings"]) => importBodyKey(env.BODY_KEY ?? "");
 
 /** Tags of a page of posts, one query, grouped in memory; ordered by norm. */
 async function tagsForPosts(db: Db, postIds: string[]): Promise<Map<string, TagSummary[]>> {
@@ -359,7 +389,7 @@ async function tagsForPosts(db: Db, postIds: string[]): Promise<Map<string, TagS
  * response and the post_tags links; the caller must batch `newTags`' INSERTs
  * before any link that references them (FK).
  */
-async function resolveTagRows(
+export async function resolveTagRows(
   db: Db,
   userId: string,
   wanted: { name: string; norm: string }[],
@@ -396,6 +426,181 @@ async function resolveTagRows(
   return { newTags, resolved };
 }
 
+/** The columns a PostItem is read from. */
+const itemColumns = {
+  id: post.id,
+  body: post.body,
+  bodyFormat: post.bodyFormat,
+  firstDay: post.firstDay,
+  lastDay: post.lastDay,
+  thickness: post.thickness,
+  kind: post.kind,
+  createdAt: post.createdAt,
+  updatedAt: post.updatedAt,
+};
+
+type ItemRow = Pick<typeof post.$inferSelect, keyof typeof itemColumns>;
+
+async function toItems(db: Db, key: CryptoKey, rows: ItemRow[]): Promise<PostItem[]> {
+  const tagsByPost = await tagsForPosts(
+    db,
+    rows.map((r) => r.id),
+  );
+
+  // A decrypt failure (wrong BODY_KEY generation, tampered row) throws — fail
+  // closed, never a partial page. The days go out the same way: read as a
+  // Stacking and written back, so a row the CHECKs would have refused
+  // (decodeStacking) fails the page too.
+  return Promise.all(
+    rows.map(async (r) => ({
+      id: r.id,
+      body: await decryptBody(r.body, key),
+      bodyFormat: r.bodyFormat,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      ...encodeStacking(decodeStacking(r)),
+      postedDay: dayKey(r.createdAt),
+      kind: r.kind,
+      tags: tagsByPost.get(r.id) ?? [],
+    })),
+  );
+}
+
+/** One 苔片 of the 庭, or null: another 庭's is as absent as one that never was. */
+export async function findPost(
+  db: Db,
+  key: CryptoKey,
+  userId: string,
+  id: string,
+): Promise<PostItem | null> {
+  const rows = await db
+    .select(itemColumns)
+    .from(post)
+    .where(and(eq(post.id, id), eq(post.userId, userId)))
+    .limit(1);
+  const [item] = await toItems(db, key, rows);
+  return item ?? null;
+}
+
+/** One page of the feed, newest 「日」 first, narrowed as feedCondition narrows it. */
+export async function pageOfPosts(
+  db: Db,
+  key: CryptoKey,
+  userId: string,
+  page: {
+    stoneIds: readonly string[];
+    from?: string | undefined;
+    to?: string | undefined;
+    limit: number;
+    cursor: TimelineCursor | null;
+  },
+): Promise<{ posts: PostItem[]; nextCursor: string | null }> {
+  const { limit, cursor } = page;
+
+  // Keyset pagination on (first_day DESC, created_at DESC, id DESC) — the
+  // 「日」 first (ADR-0005), so a 苔片 stacked on a past day sits on that day
+  // and a 続く苔片 at its first day, not at the top; within a day, the order
+  // written. `and()` drops the undefined cursor condition on the first page.
+  const cursorCond = cursor
+    ? or(
+        lt(post.firstDay, cursor.firstDay),
+        and(eq(post.firstDay, cursor.firstDay), lt(post.createdAt, cursor.createdAt)),
+        and(
+          eq(post.firstDay, cursor.firstDay),
+          eq(post.createdAt, cursor.createdAt),
+          lt(post.id, cursor.id),
+        ),
+      )
+    : undefined;
+
+  // The filter (feedCondition) — the stones, and the period as an overlap on
+  // the very axis the cursor walks — composes with the cursor as plain AND
+  // on post(user_id, first_day, created_at): a page under a filter is the
+  // same page of the same order, minus the 苔片 that miss it.
+  const rows = await db
+    .select(itemColumns)
+    .from(post)
+    .where(and(feedCondition(db, userId, page.stoneIds, page), cursorCond))
+    .orderBy(desc(post.firstDay), desc(post.createdAt), desc(post.id))
+    .limit(limit + 1);
+
+  const hasMore = rows.length > limit;
+  const kept = hasMore ? rows.slice(0, limit) : rows;
+  const last = kept[kept.length - 1];
+  return {
+    posts: await toItems(db, key, kept),
+    nextCursor:
+      hasMore && last
+        ? encodeCursor({ firstDay: last.firstDay, createdAt: last.createdAt, id: last.id })
+        : null,
+  };
+}
+
+/** 苔片を積む, for both ways in: POST /api/posts and an エージェント's tool (mcp/tools.ts). */
+export async function stackPost(
+  db: Db,
+  key: CryptoKey,
+  userId: string,
+  input: PostInput,
+): Promise<{ post: PostItem } | { refused: Refused }> {
+  const wanted = parseTagNames(input.tags ?? []);
+  if (wanted.some((t) => t.norm === "")) return { refused: "tags" };
+
+  const now = Date.now();
+  // The one place the zone enters (core/day.ts): today's 「日」 is where a
+  // 苔片 lands when the body names no day, and the ceiling for one that does
+  // — a past day, or a range that makes it a 続く苔片 (ADR-0005). The days and
+  // the 厚み are READ into a Stacking after the schema (core/stacking.ts —
+  // only here is today known), and a body naming nothing the type has
+  // a case for — a range without a 厚み, a single day with one, a day that
+  // has not come — is refused like a malformed one (ADR-0007).
+  const today = dayKey(now);
+  const stacking = parseStacking(input, today);
+  if (stacking === null) return { refused: "days" };
+  const days = encodeStacking(stacking);
+  const kind = input.kind ?? null;
+  const { newTags, resolved } = await resolveTagRows(db, userId, wanted, now);
+
+  // Encrypt at the last moment before the write (ADR-0001); plaintext never
+  // rides on an error either.
+  const row: typeof post.$inferInsert = {
+    id: crypto.randomUUID(),
+    userId,
+    body: await encryptBody(input.body, key),
+    bodyFormat: "markdown",
+    ...days,
+    kind,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // One atomic batch (D1 wraps it in a transaction): post, then any tags
+  // that didn't exist yet, links last so every FK target precedes its
+  // reference. If a concurrent request created one of the "new" tags after
+  // the SELECT above, the (user_id, norm) UNIQUE index aborts the whole
+  // batch — no orphan tags, no half-written post; the retry finds the tag.
+  // At single-user scale that race is acceptable as a rare failure.
+  await db.batch([
+    db.insert(post).values(row),
+    ...newTags.map((t) => db.insert(tag).values(t)),
+    ...resolved.map((t) => db.insert(postTags).values({ postId: row.id, tagId: t.id })),
+  ]);
+
+  return {
+    post: {
+      id: row.id,
+      body: input.body,
+      bodyFormat: row.bodyFormat ?? "markdown",
+      createdAt: now,
+      updatedAt: now,
+      ...days,
+      postedDay: today,
+      kind,
+      tags: resolved,
+    },
+  };
+}
+
 export const postRoutes = new Hono<Env>()
   // -------------------------------------------------------------- create (苔片を積む)
   // The one Bearer-reachable domain route (features.md §7): a session passes the
@@ -407,69 +612,13 @@ export const postRoutes = new Hono<Env>()
 
     const parsed = createPostSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, "validation_error");
-    const wanted = parseTagNames(parsed.data.tags ?? []);
-    if (wanted.some((t) => t.norm === "")) return fail(c, "validation_error");
-
-    const userId = c.get("userId");
-    const db = createDb(c.env.DB);
-
-    const now = Date.now();
-    // The one place the zone enters (core/day.ts): today's 「日」 is where a
-    // 苔片 lands when the body names no day, and the ceiling for one that does
-    // — a past day, or a range that makes it a 続く苔片 (ADR-0005). The days and
-    // the 厚み are READ into a Stacking after the schema (core/stacking.ts —
-    // only this handler knows today), and a body naming nothing the type has
-    // a case for — a range without a 厚み, a single day with one, a day that
-    // has not come — is the same 400 as a malformed one (ADR-0007).
-    const today = dayKey(now);
-    const stacking = parseStacking(parsed.data, today);
-    if (stacking === null) return fail(c, "validation_error");
-    const days = encodeStacking(stacking);
-    const kind = parsed.data.kind ?? null;
-    const { newTags, resolved } = await resolveTagRows(db, userId, wanted, now);
-
-    // Encrypt at the last moment before the write (ADR-0001); plaintext never
-    // rides on an error either — every failure below is a bare 500.
-    const row: typeof post.$inferInsert = {
-      id: crypto.randomUUID(),
-      userId,
-      body: await encryptBody(parsed.data.body, key),
-      bodyFormat: "markdown",
-      ...days,
-      kind,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    // One atomic batch (D1 wraps it in a transaction): post, then any tags
-    // that didn't exist yet, links last so every FK target precedes its
-    // reference. If a concurrent request created one of the "new" tags after
-    // the SELECT above, the (user_id, norm) UNIQUE index aborts the whole
-    // batch — no orphan tags, no half-written post; the retry finds the tag.
-    // At single-user scale that race is acceptable as a rare 500.
-    await db.batch([
-      db.insert(post).values(row),
-      ...newTags.map((t) => db.insert(tag).values(t)),
-      ...resolved.map((t) => db.insert(postTags).values({ postId: row.id, tagId: t.id })),
-    ]);
-
-    const item: PostItem = {
-      id: row.id,
-      body: parsed.data.body,
-      bodyFormat: row.bodyFormat ?? "markdown",
-      createdAt: now,
-      updatedAt: now,
-      ...days,
-      postedDay: today,
-      kind,
-      tags: resolved,
-    };
-    return c.json(item, 201);
+    const stacked = await stackPost(createDb(c.env.DB), key, c.get("userId"), parsed.data);
+    return "refused" in stacked ? fail(c, "validation_error") : c.json(stacked.post, 201);
   })
   // -------------------------------------------------------------- timeline (新着順)
   // Session-only: the timeline is the decrypted diary, and a post:write token
-  // deliberately has no scope that could ever read it (docs/data-model.md —
-  // `post:read` 必要になったら). A PAT here answers 403 session_required.
+  // deliberately has no scope that could ever read it. A PAT here answers 403
+  // session_required; an エージェント reads through /mcp alone (ADR-0013).
   .get("/", requireSession, async (c) => {
     const key = await getBodyKey(c.env);
     if (!key) return fail(c, "encryption_not_configured");
@@ -480,7 +629,6 @@ export const postRoutes = new Hono<Env>()
       ...filterQuery(c),
     });
     if (!parsed.success) return fail(c, "validation_error");
-    const { limit } = parsed.data;
     const cursor = parsed.data.cursor === undefined ? null : decodeCursor(parsed.data.cursor);
     if (parsed.data.cursor !== undefined && cursor === null) return fail(c, "validation_error");
 
@@ -495,81 +643,19 @@ export const postRoutes = new Hono<Env>()
       return c.json({ posts: [], nextCursor: null, today: dayKey(Date.now()) });
     }
 
-    // Keyset pagination on (first_day DESC, created_at DESC, id DESC) — the
-    // 「日」 first (ADR-0005), so a 苔片 stacked on a past day sits on that day
-    // and a 続く苔片 at its first day, not at the top; within a day, the order
-    // written. `and()` drops the undefined cursor condition on the first page.
-    const cursorCond = cursor
-      ? or(
-          lt(post.firstDay, cursor.firstDay),
-          and(eq(post.firstDay, cursor.firstDay), lt(post.createdAt, cursor.createdAt)),
-          and(
-            eq(post.firstDay, cursor.firstDay),
-            eq(post.createdAt, cursor.createdAt),
-            lt(post.id, cursor.id),
-          ),
-        )
-      : undefined;
-
-    // The filter (feedCondition) — the stones, and the period as an overlap on
-    // the very axis the cursor walks — composes with the cursor as plain AND
-    // on post(user_id, first_day, created_at): a page under a filter is the
-    // same page of the same order, minus the 苔片 that miss it.
-    const rows = await db
-      .select({
-        id: post.id,
-        body: post.body,
-        bodyFormat: post.bodyFormat,
-        firstDay: post.firstDay,
-        lastDay: post.lastDay,
-        thickness: post.thickness,
-        kind: post.kind,
-        createdAt: post.createdAt,
-        updatedAt: post.updatedAt,
-      })
-      .from(post)
-      .where(and(feedCondition(db, userId, stones.ids, parsed.data), cursorCond))
-      .orderBy(desc(post.firstDay), desc(post.createdAt), desc(post.id))
-      .limit(limit + 1);
-
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    const tagsByPost = await tagsForPosts(
-      db,
-      page.map((r) => r.id),
-    );
-
-    // A decrypt failure (wrong BODY_KEY generation, tampered row) throws and
-    // becomes a bare 500 in app.onError — fail closed, never a partial page.
-    // The days go out the same way: read as a Stacking and written back, so a
-    // row the CHECKs would have refused (decodeStacking) fails the page too.
-    const posts: PostItem[] = await Promise.all(
-      page.map(async (r) => ({
-        id: r.id,
-        body: await decryptBody(r.body, key),
-        bodyFormat: r.bodyFormat,
-        createdAt: r.createdAt,
-        updatedAt: r.updatedAt,
-        ...encodeStacking(decodeStacking(r)),
-        postedDay: dayKey(r.createdAt),
-        kind: r.kind,
-        tags: tagsByPost.get(r.id) ?? [],
-      })),
-    );
+    const page = await pageOfPosts(db, key, userId, {
+      stoneIds: stones.ids,
+      from: parsed.data.from,
+      to: parsed.data.to,
+      limit: parsed.data.limit,
+      cursor,
+    });
 
     // `today` rides along like the 年表's axis edge: the server decides "today"
     // for every view that cuts days (stats.ts), and the feed's period presets
     // (今日 / 今週 / 今月 / 今年) are anchored on it rather than on a client
     // clock that may sit in another zone.
-    const last = page[page.length - 1];
-    return c.json({
-      posts,
-      nextCursor:
-        hasMore && last
-          ? encodeCursor({ firstDay: last.firstDay, createdAt: last.createdAt, id: last.id })
-          : null,
-      today: dayKey(Date.now()),
-    });
+    return c.json({ ...page, today: dayKey(Date.now()) });
   })
   // ------------------------------------------------------- count (絞り込みの片数)
   // How many 苔片 the filter holds, loaded pages or not — what 付け替え's form
@@ -702,11 +788,12 @@ export const postRoutes = new Hono<Env>()
     // wholesale — old links deleted BEFORE the inserts so a kept tag can't
     // collide with the (post_id, tag_id) PK, and new tags inserted before any
     // link that references them (FK).
-    await db.batch([
+    const [updated] = await db.batch([
       db
         .update(post)
-        .set({ body: encryptedBody, ...days, kind, updatedAt: now })
-        .where(eq(post.id, owned.id)),
+        .set({ body: encryptedBody, ...days, kind, updatedAt: nextUpdatedAt(now) })
+        .where(eq(post.id, owned.id))
+        .returning({ updatedAt: post.updatedAt }),
       ...newTags.map((t) => db.insert(tag).values(t)),
       db.delete(postTags).where(eq(postTags.postId, owned.id)),
       ...resolved.map((t) => db.insert(postTags).values({ postId: owned.id, tagId: t.id })),
@@ -717,7 +804,7 @@ export const postRoutes = new Hono<Env>()
       body: parsed.data.body,
       bodyFormat: owned.bodyFormat,
       createdAt: owned.createdAt,
-      updatedAt: now,
+      updatedAt: updated[0]?.updatedAt ?? now,
       ...days,
       // The day it was written on never moves — an edit is not a new 苔片.
       postedDay: dayKey(owned.createdAt),

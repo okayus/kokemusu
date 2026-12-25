@@ -488,7 +488,7 @@ describe("retagStatements — every statement writes THROUGH the filter (feature
     });
     // A new stone is on no 苔片 yet: every matched 苔片 changes, no condition.
     expect(stmts[1]).toEqual({
-      sql: `update "post" set "updated_at" = ? where ${filterSql}`,
+      sql: `update "post" set "updated_at" = max(?, "post"."updated_at" + 1) where ${filterSql}`,
       params: [1, ...filterParams],
     });
     expect(stmts[2]?.sql).toMatch(/^insert into "tag" /);
@@ -517,7 +517,7 @@ describe("retagStatements — every statement writes THROUGH the filter (feature
     });
     const q = touch.toSQL();
     expect(q.sql).toBe(
-      `update "post" set "updated_at" = ? where (${filterSql} and (not exists (select 1 from "post_tags" where ("post_tags"."post_id" = "post"."id" and "post_tags"."tag_id" = ?)) or exists (select 1 from "post_tags" where ("post_tags"."post_id" = "post"."id" and "post_tags"."tag_id" = ?))))`,
+      `update "post" set "updated_at" = max(?, "post"."updated_at" + 1) where (${filterSql} and (not exists (select 1 from "post_tags" where ("post_tags"."post_id" = "post"."id" and "post_tags"."tag_id" = ?)) or exists (select 1 from "post_tags" where ("post_tags"."post_id" = "post"."id" and "post_tags"."tag_id" = ?))))`,
     );
     expect(q.params).toEqual([1, ...filterParams, "t2", "t1"]);
   });
