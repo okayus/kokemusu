@@ -665,14 +665,16 @@ dialog.compose h2 {
 
 /* 向き（features.md §1）: ネイティブ radio を 4 つ横に並べる。凡例は他の欄のラベルと
    同じ見た目（上に置く）。丸の色は accent-color。 */
-.kind-field {
+.kind-field,
+.grant-scopes {
   border: 0;
   padding: 0;
   margin: 0 0 1.25rem;
   min-inline-size: 0;
 }
 
-.kind-field legend {
+.kind-field legend,
+.grant-scopes legend {
   padding: 0;
   font-weight: 600;
   margin-block-end: 0.25rem;
@@ -696,7 +698,8 @@ dialog.compose h2 {
 
 /* テキストフィールド向けの全域 input 指定（幅 100%・48px）を丸に戻す（.tg-period と同じ）。 */
 .kind-choices input,
-.feed-retag-choices input {
+.feed-retag-choices input,
+.grant-scopes input {
   width: auto;
   min-height: 0;
   padding: 0;
@@ -1772,8 +1775,8 @@ button.danger {
   border-block-start: 1px solid var(--line);
 }
 
-/* Issuer と Subject は切れ目の無い長い綴りで、幅の狭い画面からはみ出す。 */
-.senders .hint {
+/* Issuer と Subject、リダイレクト URI は切れ目の無い長い綴りで、幅の狭い画面からはみ出す。 */
+:is(.senders, .agents) .hint {
   overflow-wrap: anywhere;
 }
 
@@ -1787,7 +1790,7 @@ button.danger {
 }
 
 /* user-select: all — タップ 1 回で全選択（コピーの取りこぼし防止）。 */
-.token-once code {
+:is(.token-once, .agents) code {
   display: block;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.85rem;
@@ -1826,6 +1829,50 @@ button.danger {
   flex-wrap: wrap;
   gap: 0.75rem;
   margin-block-start: 1.5rem;
+}
+
+/* ---- エージェントの許可（ADR-0013） ---- */
+
+/* 同意画面: who asks, and where its token goes. */
+.facts {
+  margin-block: 1rem;
+}
+
+.facts dt {
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+
+.facts dd {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+/* One 許可 a row, the whole row its label; the note sits under the words, clear of the box. */
+.grant-scopes label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.grant-scopes input {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.grant-scopes .hint {
+  margin-block: 0 0.5rem;
+  padding-inline-start: 1.85rem;
+}
+
+.grant-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1.25rem;
 }
 
 /* A panel's lone action button, not in a <form> (.panel form gives that one its gap). */
