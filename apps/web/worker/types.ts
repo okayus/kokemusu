@@ -8,6 +8,9 @@ import type { Scope } from "./core/pat";
 // differently in CI (no .dev.vars there) than in the sandbox.
 export type Bindings = {
   DB: D1Database;
+  // 許可 and their tokens, hashed (ADR-0013). Everything in it is written by the
+  // OAuth library, under this name.
+  OAUTH_KV: KVNamespace;
   ASSETS: Fetcher;
   // WebAuthn relying party, locked in wrangler.jsonc (see the comment there).
   RP_ID: string;

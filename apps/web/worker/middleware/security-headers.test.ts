@@ -54,6 +54,17 @@ describe("securityHeaders", () => {
     expect(res.headers.get("Content-Security-Policy")).toContain("default-src 'self'");
   });
 
+  it("lets a page of another origin wait for the /authorize it opened, and still not frame it", async () => {
+    const coop = async (path: string) =>
+      (await app.request(path, {}, PROD_ENV)).headers.get("Cross-Origin-Opener-Policy");
+    expect(await coop("/")).toBe("same-origin");
+    expect(await coop("/authorize?client_id=x")).toBe("unsafe-none");
+    expect(await coop("/authorize/more")).toBe("same-origin");
+    const res = await app.request("/authorize", {}, PROD_ENV);
+    expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+  });
+
   // hono < 4.13.16 skips `app.use("*")` for a path holding a line terminator
   // (GHSA-h7mg-cq63-vhpq).
   it.each(["/x%0A", "/x%0D", "/x%E2%80%A8", "/x%E2%80%A9", "/some%0A/client/route"])(

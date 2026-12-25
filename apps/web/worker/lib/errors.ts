@@ -8,6 +8,9 @@ const STATUS = {
   validation_error: 400,
   challenge_mismatch: 400,
   last_credential: 400,
+  // What an エージェント sent the 管理人 to /authorize with is no request 苔むす
+  // can grant (ADR-0013).
+  agent_request_invalid: 400,
   unauthorized: 401,
   session_expired: 401,
   registration_closed: 403,
@@ -28,6 +31,8 @@ const STATUS = {
   sender_exists: 409,
   rate_limited: 429,
   internal: 500,
+  // The document an エージェント's Client ID points to could not be had (ADR-0013).
+  agent_unreachable: 502,
   auth_not_configured: 503,
   encryption_not_configured: 503,
   pat_not_configured: 503,

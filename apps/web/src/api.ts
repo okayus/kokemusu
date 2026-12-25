@@ -51,6 +51,10 @@ export function describeApiError(e: unknown): string {
         return "この操作は管理人の庭でだけ行えます。";
       case "sender_exists":
         return "その Worker はもう登録されています。";
+      case "agent_request_invalid":
+        return `エージェントの求め方が正しくないので、許可を出せません（${e.message}）。`;
+      case "agent_unreachable":
+        return `エージェントが公開しているクライアント ID を確かめられませんでした（${e.message}）。`;
       case "csrf_origin_mismatch":
         return "別のオリジンからのリクエストは受け付けません。";
       default:

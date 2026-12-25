@@ -1,6 +1,7 @@
 # 送り側向けの契約
 
-苔むすの外のアプリ・CLI・エージェント・ページが苔片を届けるための、**送り側が読む唯一の入口**。
+苔むすの外のアプリ・CLI・ページが苔片を届けるための、**送り側が読む唯一の入口**。
+AI エージェントが庭を読み、編集する口は別にある（[features.md](features.md) §9）。
 苔むすは送り側を知らない（[ADR-0002](adr/0002-api-posting-via-receiver-side-pat.md)）ので、送り側ごとの説明はここには無い。
 **上限や鍵の正は生成物 [`senders/posts.schema.json`](senders/posts.schema.json)**（`createPostSchema` から `pnpm test` が生成・一致検査、
 [ADR-0008](adr/0008-sender-contract-is-published-by-the-receiver.md)）。この文書はその読み方と、JSON Schema に書けない規則。

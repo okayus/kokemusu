@@ -4,6 +4,10 @@
   // must use exactly this name, or the deploy creates a second Worker.
   "name": "kokemusu",
   "compatibility_date": "2026-08-20",
+  // An エージェント's Client ID is a URL this Worker fetches (ADR-0013). The flag
+  // sends every fetch() out to the public internet, never to this account's own
+  // Workers behind the front door; the OAuth library refuses such IDs without it.
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "main": "./worker/index.ts",
   "assets": {
     "binding": "ASSETS",
@@ -59,6 +63,10 @@
       "migrations_dir": "drizzle"
     }
   ],
+  // 許可, the hashes of their tokens, and issued Client IDs (ADR-0013). The name is
+  // the OAuth library's. No id: `wrangler deploy` creates `kokemusu-oauth-kv` on the
+  // first deploy and keeps to it afterwards.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "triggers": {
     // Hourly at minute 15 (avoids the minute-0 crowd). The handler sweeps the
     // expired sessions and logs the count (worker/cron.ts, `wrangler tail`).

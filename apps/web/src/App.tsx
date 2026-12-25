@@ -1,5 +1,6 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { AgentsPanel } from "./AgentsPanel";
 import { describeApiError, isApiError } from "./api";
 import {
   addDevice,
@@ -10,6 +11,7 @@ import {
   type AuthUser,
   type CredentialSummary,
 } from "./auth-api";
+import { AuthorizeView } from "./AuthorizeView";
 import {
   BodyField,
   ComposeDialog,
@@ -20,6 +22,7 @@ import {
   useComposeShortcut,
   type ComposeRequest,
 } from "./Compose";
+import { ConfirmDialog } from "./ConfirmDialog";
 import {
   EVERY_DAY,
   isStackedNow,
@@ -30,6 +33,8 @@ import {
   type DaysFields,
 } from "./days";
 import { clearDrafts, loadDrafts, saveDrafts } from "./draft";
+import { fmtDate } from "./format";
+import { isAuthorizePath } from "./grant";
 import { arrivalAt, isComposePath, readHandover } from "./handover";
 import { HeatmapSection } from "./Heatmap";
 import { inviteLink, isInvitePath, readInviteToken, SELF_HOST_URL } from "./invite";
@@ -83,9 +88,6 @@ import {
 } from "./tokens-api";
 import { useAuth } from "./useAuth";
 
-const dateFmt = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "short" });
-const fmtDate = (ms: number | null) => (ms === null ? "—" : dateFmt.format(new Date(ms)));
-
 /**
  * The receipt after a post, hung from the bar: a sentence, and — for a 苔片
  * the feed did not travel to (a past day, a 続く苔片) — the one tap that
@@ -123,24 +125,27 @@ export function App() {
         />
       );
     }
-    // A link that hands a 苔片 over (ADR-0009) waits in the address bar through
-    // the login — passkeys never leave the page — and opens once authed.
-    return (
-      <AnonymousView
-        handing={isComposePath(pathname) && readHandover(hash) !== null}
-        onLogin={auth.login}
-        onRegister={auth.register}
-      />
-    );
+    // A link that hands a 苔片 over (ADR-0009) and an エージェント's request for a
+    // 許可 (ADR-0013) wait in the address bar through the login — passkeys never
+    // leave the page — and open once authed.
+    const next = isAuthorizePath(pathname)
+      ? "ログインすると、エージェントに許可を出す画面が開きます。"
+      : isComposePath(pathname) && readHandover(hash) !== null
+        ? "ログインすると、リンクで渡された苔片が積むダイアログで開きます。"
+        : null;
+    return <AnonymousView next={next} onLogin={auth.login} onRegister={auth.register} />;
   }
-  return (
-    <AuthedView user={auth.state.user} onLogout={auth.logout} onSessionLost={auth.toAnonymous} />
+  const { user } = auth.state;
+  return isAuthorizePath(window.location.pathname) ? (
+    <AuthorizeView user={user} onSessionLost={auth.toAnonymous} />
+  ) : (
+    <AuthedView user={user} onLogout={auth.logout} onSessionLost={auth.toAnonymous} />
   );
 }
 
 function AnonymousView(props: {
-  /** A link to /積む handed a 苔片 over: it opens right after the login. */
-  handing: boolean;
+  /** What the address bar holds for right after the login, in a sentence. */
+  next: string | null;
   onLogin: () => Promise<void>;
   onRegister: (input: {
     displayName: string;
@@ -168,9 +173,7 @@ function AnonymousView(props: {
       <header className="hero">
         <h1>苔むす</h1>
         <p className="quiet">ことばを積んで、苔を育てる。</p>
-        {props.handing && (
-          <p className="hint">ログインすると、リンクで渡された苔片が積むダイアログで開きます。</p>
-        )}
+        {props.next !== null && <p className="hint">{props.next}</p>}
       </header>
 
       {!supportsPasskeys() && (
@@ -501,13 +504,15 @@ function AuthedView(props: {
         <DevicesSection />
       </details>
       {/* What a 庭 can do depends on whose it is (ADR-0011): the 管理人's alone
-          makes 招待 and PATs and registers 送り側; a 招かれた庭 can leave. */}
+          makes 招待 and PATs, registers 送り側 and gives 許可; a 招かれた庭 can
+          leave. */}
       {props.user.operator ? (
         <>
           <details className="panel">
             <summary>招待（知り合いの庭）</summary>
             <InvitesSection />
           </details>
+          <AgentsPanel />
           <details className="panel">
             <summary>API トークン（PAT）</summary>
             <TokensSection />
@@ -1621,7 +1626,7 @@ function TokensSection() {
   return (
     <>
       <p className="hint">
-        別アプリ・CLI・エージェントが<strong>自分として</strong>苔片を積むための Bearer
+        別アプリや CLI が<strong>自分として</strong>苔片を積むための Bearer
         トークン。スコープは post:write（投稿のみ — タイムラインの閲覧はできない）。
       </p>
       {error && (
@@ -2197,52 +2202,5 @@ function DevicesSection() {
         </button>
       </form>
     </>
-  );
-}
-
-/**
- * The confirm before an action that cannot be taken back. Native modal:
- * showModal traps focus and handles Esc, and closedby="any" adds backdrop
- * light-dismiss where supported. Esc, the backdrop and やめる close with an
- * empty returnValue; only the action's own submit carries "confirm". やめる
- * comes first, so the initial focus lands on the safe choice. The caller
- * mounts it only while asking: a closed dialog would keep a hidden copy of
- * what it names in the DOM, and a fresh element has no stale returnValue.
- */
-function ConfirmDialog(props: {
-  labelId: string;
-  message: ReactNode;
-  /** The action button's label — 削除する, 失効する, … */
-  action: string;
-  /** Extra content under the message, such as a preview of what dies. */
-  children?: ReactNode;
-  onClose: (confirmed: boolean) => void;
-}) {
-  const ref = useRef<HTMLDialogElement | null>(null);
-  // Imperative on purpose: the `open` attribute would show it non-modal,
-  // without backdrop or focus trap. StrictMode runs this twice in dev.
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog !== null && !dialog.open) dialog.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="confirm"
-      closedby="any"
-      aria-labelledby={props.labelId}
-      onClose={() => props.onClose(ref.current?.returnValue === "confirm")}
-    >
-      <p id={props.labelId}>{props.message}</p>
-      {props.children}
-      <form method="dialog" className="confirm-actions">
-        <button type="submit" value="cancel">
-          やめる
-        </button>
-        <button type="submit" value="confirm" className="danger">
-          {props.action}
-        </button>
-      </form>
-    </dialog>
   );
 }

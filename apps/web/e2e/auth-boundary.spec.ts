@@ -16,6 +16,8 @@ test("without a session every /api read is 401 JSON, never the SPA", async ({ re
     "/api/posts",
     "/api/tags",
     "/api/stats/heatmap",
+    "/api/grants",
+    "/api/agents",
     "/api/does-not-exist",
   ]) {
     const res = await request.get(path);
