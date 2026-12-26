@@ -3,6 +3,13 @@
 1 行 = 1 節目（PR の merge・ADR・人手作業の完了・本番の状態変化）。`- YYYY-MM-DD 何を（#PR / ADR / skill）`。
 自動ロードはされない。必要なら `head -20 docs/log.md`。作業中の試行錯誤は書かない（git log と PR にある）。
 
+- 2026-12-25 AI エージェントに許可の範囲で庭を開く `/mcp` を本番に（#95、ADR-0013。道具は 読む 3・積む 1・編集する 1、認可サーバーも苔むす自身で `@cloudflare/workers-oauth-provider`、KV `OAUTH_KV`。取り消した許可は `/mcp` が要求ごとに記録を読んで断る）。本番の metadata・401・403・ヘッダは確認済み、エージェントの接続完了は未確認。
+- 2026-12-25 AI エージェントには PAT ではなく OAuth 2.1 の許可で庭を開くと決める（#94、ADR-0013）。
+- 2026-12-21 workflow「Audit」（#82）が 2026-11-23 から 5 週続けて schedule で green なのを確認。
+- 2026-12-19 登録した Cloudflare の Worker を、PAT なしで OIDC トークンで受ける（#93、ADR-0012、migration `0008`。ES256 の署名と `iss`・`sub`・`aud`・`execution` を確かめる）。
+- 2026-11-30 招待リンクの期限を 7 日から 30 日に延ばす（#92。作成済みの招待は 7 日のまま）。
+- 2026-11-29 管理人が知り合いを招待で招き、苔むすを庭ごとに分ける（#91、ADR-0011、migration `0007`。招かれた庭に PAT と招待は無い）。
+- 2026-11-29 セルフホスト手順 `docs/self-host.md` を足す（#90）。
 - 2026-11-25 #87 の実機確認（人手）: 本番で試しのリンクを開き、本文・石・向きの入ったダイアログを「捨てる」で閉じた。
 - 2026-11-24 外のページがリンクで積む前の苔片を渡す入口 `/積む#post=<POST /api/posts の body の JSON>` を本番に（#87、ADR-0009。透き通るの依頼。fragment なのでサーバーとログに中身は届かず、積むのは持ち主。API が 400 の中身は開かず理由を出す、書きかけは脇に置いて積む／捨てるで戻す（5 件まで）、未ログインは URL に残してログイン後に開く。契約は senders.md「リンクで渡す」、規則の写し `src/handover.ts` は senders-contract.test.ts の表で createPostSchema と照合）。
 - 2026-11-15 週次バックアップの失敗に気づく手当て（plans ⑦）: 前提を訂正 — `d1-backup.mjs` は失敗時に notify-send するが、一度きりで見落とす。ホストの app-check（毎日 09:05）が `~/backups/d1/last-run.json` を読み、8 日より古いか `ok:false` なら失敗にする。okayus-skills #51（host-synthetic-check 0.3.0・d1-keyless-host-backup 0.2.1）。
