@@ -27,9 +27,13 @@
   },
   // Workers Observability: structured logs of every invocation (bot probes
   // included). Low-traffic single-user app, so 100% sampling costs nothing.
+  // Issues (beta, as of 2026-12) picks up uncaught exceptions, 5xx, console.error,
+  // and an Error given to any console method, so a refusal is logged as a
+  // console.warn of plain text.
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 1,
+    "issues": { "enabled": true }
   },
   // Per-IP rate limit for the unauthenticated auth routes (register/login
   // begin|verify) — the only public endpoints that spend CPU before auth

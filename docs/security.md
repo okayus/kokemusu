@@ -134,6 +134,8 @@
 - 依存を最小に保ち、定期的に更新・監査（`pnpm audit` / Dependabot 等）。kokemusu は毎週月曜に `.github/workflows/audit.yml` が `pnpm audit --prod` を回し、失敗は GitHub の通知で届く（PR の CI には入れない。2026-11-15）。
 - 秘密情報（鍵・トークン）は環境変数/シークレットで管理し、リポジトリに入れない。
 - 既定を安全側に（認証なしで起動できない、HTTP のまま公開できない、等のガード）。
+- 本番の異常は Cloudflare の Issues に上がる（`wrangler.jsonc` の `observability.issues`）。上がるのは、捕まえていない例外、5xx、`console.error`、どの `console` にでも渡した `Error`。Worker では、直すべき異常だけを `console.error` に渡し、外から誰でも起こせる拒否は文字列だけの `console.warn` にする。
+- Issues には、エラー文、stack、要求の情報、関連するログが 7 日残る（一覧の項目はその後も残る）。D1 の失敗のエラー文には SQL と引数が載ることがあり、平文側のメタデータとハッシュを含む。本文は暗号化してから D1 に渡すので載らない。Issues の automation で通知を送ると、送り先にも同じ内容が渡る。
 
 ## MVP でやること / 後回し
 
