@@ -27,9 +27,9 @@
   },
   // Workers Observability: structured logs of every invocation (bot probes
   // included). Low-traffic single-user app, so 100% sampling costs nothing.
-  // Issues (beta, as of 2026-12) picks up uncaught exceptions, 5xx, console.error,
-  // and an Error given to any console method, so a refusal is logged as a
-  // console.warn of plain text.
+  // Issues (beta, as of 2026-12) picks up uncaught exceptions, failed invocations,
+  // 5xx, console.error, and console output at any level that holds an Error or a
+  // stack trace, so a refusal is logged as a console.warn of its reason alone.
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
