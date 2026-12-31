@@ -66,6 +66,9 @@ export type Env = {
   Variables: {
     userId: string;
     displayName: string;
+    // The session the request came in with. Set by sessionMiddleware alone, so
+    // read it only behind that gate.
+    sessionId: string;
     // Set alongside userId by requireAuth / requireSession / sessionMiddleware;
     // undefined only where no auth middleware ran (public routes).
     authMethod?: AuthMethod;

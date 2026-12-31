@@ -10,13 +10,13 @@ import type {
   RegistrationResponseJSON,
   WebAuthnCredential,
 } from "@simplewebauthn/server";
-import { and, count, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, exists, gt, isNull, ne } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { isInviteTokenShape } from "../core/invite";
 import { sha256Hex } from "../core/pat";
 import { createDb, type Db } from "../db";
-import { credential, invite, user } from "../db/schema";
+import { credential, invite, session, user } from "../db/schema";
 import { fromBase64Url, toBase64Url, utf8Bytes } from "../lib/base64url";
 import { fail } from "../lib/errors";
 import { getSessionSecret } from "../lib/secret";
@@ -428,18 +428,28 @@ export const authRoutes = new Hono<Env>()
 
     // Without a passkey this account is unrecoverable except via the
     // INITIAL_REGISTRATION_TOKEN runbook — refuse to delete the last one.
-    const countRows = await db
-      .select({ n: count() })
-      .from(credential)
-      .where(eq(credential.userId, userId));
-    if ((countRows[0]?.n ?? 0) <= 1) {
-      return fail(c, "last_credential", "Cannot delete the last passkey");
-    }
-
-    const deleted = await db
-      .delete(credential)
-      .where(and(eq(credential.id, id.data), eq(credential.userId, userId)))
-      .returning({ id: credential.id });
-    if (deleted.length === 0) return fail(c, "not_found");
-    return c.json({});
+    const own = eq(credential.userId, userId);
+    const removable = and(eq(credential.id, id.data), own, gt(db.$count(credential, own), 1));
+    // The 端末 that had it may be a lost one, still signed in. `session` does not
+    // say which passkey opened it, so every browser but this one is signed out.
+    // One batch: D1 does both deletes or neither. The sessions go first, while
+    // the passkey is still there to tell whether it can be removed.
+    const [, removed] = await db.batch([
+      db
+        .delete(session)
+        .where(
+          and(
+            eq(session.userId, userId),
+            ne(session.id, c.get("sessionId")),
+            exists(db.select({ id: credential.id }).from(credential).where(removable)),
+          ),
+        ),
+      db.delete(credential).where(removable).returning({ id: credential.id }),
+    ]);
+    if (removed.length > 0) return c.json({});
+    // Look for the id, not at how many are left: a removal tried again after its
+    // answer was lost has to be a 404, which src/auth-api.ts takes for done.
+    const there = await db.$count(credential, and(eq(credential.id, id.data), own));
+    if (there === 0) return fail(c, "not_found");
+    return fail(c, "last_credential", "Cannot delete the last passkey");
   });

@@ -91,8 +91,17 @@ export async function addDevice(deviceName: string): Promise<{ id: string }> {
   });
 }
 
-export const removeCredential = (id: string): Promise<Record<string, never>> =>
-  request(`/api/auth/credentials/${encodeURIComponent(id)}`, { method: "DELETE" });
+/**
+ * Also done on a 404, the Worker's answer once the passkey is gone, however few
+ * are left: an earlier try may have worked and lost its answer.
+ */
+export async function removeCredential(id: string): Promise<void> {
+  try {
+    await request(`/api/auth/credentials/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch (e) {
+    if (!isApiError(e) || e.status !== 404) throw e;
+  }
+}
 
 /** Map ceremony/API failures to a human sentence (UI shows `type`-agnostic text). */
 export function describeAuthError(e: unknown): string {

@@ -75,7 +75,7 @@ export async function revokeSession(c: Context<Env>): Promise<void> {
  * session_expired.
  */
 export type SessionResolution =
-  | { kind: "session"; userId: string; displayName: string; operator: boolean }
+  | { kind: "session"; sid: string; userId: string; displayName: string; operator: boolean }
   | { kind: "expired" }
   | { kind: "none" };
 
@@ -138,6 +138,7 @@ export async function resolveSession(c: Context<Env>): Promise<SessionResolution
 
   return {
     kind: "session",
+    sid: row.sid,
     userId: row.userId,
     displayName: row.displayName,
     operator: row.invitedAt === null,
@@ -151,6 +152,7 @@ export function sessionMiddleware() {
     if (resolved.kind === "none") return fail(c, "unauthorized");
     if (resolved.kind === "expired") return fail(c, "session_expired");
 
+    c.set("sessionId", resolved.sid);
     c.set("userId", resolved.userId);
     c.set("displayName", resolved.displayName);
     c.set("authMethod", "session");
