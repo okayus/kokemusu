@@ -239,6 +239,23 @@ describe("/oauth/token", () => {
     expect((await rpc(env, access_token, "tools/list")).status).toBe(401);
   });
 
+  // bodyLimit reads the first itself, and leaves the second to be read.
+  it.each([{}, { "Content-Length": "500" }])(
+    "refuses a body that breaks off, and logs no error: %j",
+    async (headers) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const body = new ReadableStream({ pull: (stream) => stream.error(new Error("lost")) });
+      const init = { method: "POST", headers, body, duplex: "half" };
+      const res = await app.request(`${TEST_ORIGIN}/oauth/token`, init, testEnv(), testCtx);
+      expect(res.status).toBe(400);
+      expect(logged).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses a body over the limit", async () => {
+    expect((await askToken(testEnv(), { code: "x".repeat(16 * 1024) })).status).toBe(413);
+  });
+
   it("lets an エージェント give its token up", async () => {
     const { env } = world();
     const { access_token } = await newTokens(env);

@@ -8,6 +8,7 @@ import { createMcpHandler, originValidationResponse } from "@modelcontextprotoco
 import { and, eq, isNull } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
 import { grantRefOf, grantScopes } from "../core/grant";
 import { createDb } from "../db";
 import { user } from "../db/schema";
@@ -71,6 +72,17 @@ const resourceServer = ({ ORIGIN }: Bindings) =>
     },
   });
 
+/**
+ * Reads the body while nothing of ours can fail: one that breaks off is its
+ * sender's doing, and app.onError would log it as an error of 苔むす.
+ */
+const readTokenRequest = createMiddleware<Env>(async (c, next) => {
+  const refuse = (status: 400 | 413) => c.json({ error: "invalid_request" }, status);
+  const limit = bodyLimit({ maxSize: MAX_TOKEN_REQUEST_BYTES, onError: () => refuse(413) });
+  const refused = await limit(c, async () => void (await c.req.text())).catch(() => refuse(400));
+  return refused ?? next();
+});
+
 /** Hand a request to either half of the library as it came. */
 const serve =
   (server: (env: Bindings) => Pick<OAuthResourceServer<Bindings>, "fetch">) => (c: Context<Env>) =>
@@ -86,10 +98,7 @@ export const mcpRoutes = new Hono<Env>()
     "/oauth/token",
     noStore,
     apiRateLimit,
-    bodyLimit({
-      maxSize: MAX_TOKEN_REQUEST_BYTES,
-      onError: (c) => c.json({ error: "invalid_request" }, 413),
-    }),
+    readTokenRequest,
     tokenGate,
     serve(authorizationServer),
   )
