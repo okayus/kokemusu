@@ -381,6 +381,8 @@ function AuthedView(props: {
   onSessionLost: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  // Counted, so that a second failure does not read as the first one still up.
+  const failedLogouts = useRef(0);
   // The 積む dialog's request lives here because two places raise it: the `n`
   // key (resume the draft as it is) up here, and — down in Garden — the round
   // 積む at the bottom-right corner (CornerButton) and a 苔片's 同じ石に積む
@@ -440,7 +442,14 @@ function AuthedView(props: {
               // A shared machine keeps no half-written 苔片 after logout — nor any set aside.
               clearDrafts();
               void props.onLogout().catch((e) => {
-                setError(describeAuthError(e));
+                // No session is left: it ended elsewhere, or by a try whose answer was lost.
+                if (isApiError(e) && e.status === 401) return props.onSessionLost();
+                failedLogouts.current += 1;
+                const times = failedLogouts.current;
+                setError(
+                  `ログアウトに${times === 1 ? "" : ` ${times} 回`}失敗しました。` +
+                    `もう一度「ログアウト」を押してください。理由: ${describeAuthError(e)}`,
+                );
                 // The bar is sticky, the error is not: from down the page, go up to it.
                 window.scrollTo({ top: 0, behavior: "instant" });
               });

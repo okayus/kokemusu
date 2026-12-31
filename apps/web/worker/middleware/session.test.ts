@@ -6,8 +6,8 @@ import { TEST_ORIGIN, TEST_SECRET, testEnv } from "../test-support";
 import type { Env } from "../types";
 import { revokeSession } from "./session";
 
-// Logout, over a D1 that holds one session. On a real row, and in the browser,
-// it is e2e/golden-path.spec.ts's.
+// Logout, over a D1 that holds one session. In the browser, one that works is
+// e2e/golden-path.spec.ts's, and one that fails e2e/logout.spec.ts's.
 
 const DAY = 86_400;
 const FAILURE = new Error("D1_ERROR: the write failed");

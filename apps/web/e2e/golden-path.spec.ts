@@ -237,15 +237,7 @@ test("register → post → today's moss darkens → reload → logout → login
   await expect(timeline.getByText(body, { exact: true })).toBeVisible();
   await expect(today).toHaveClass(/\bl1\b/);
 
-  // A logout that failed on the server leaves the 庭 open and says so in view,
-  // though the sticky bar's button was pressed from down the page.
-  const logout = page.getByRole("button", { name: "ログアウト" });
-  const failure = { status: 500, json: { error: { type: "internal" } } };
-  await page.route("**/api/auth/logout", (route) => route.fulfill(failure), { times: 1 });
-  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
-  await logout.click();
-  await expect(page.getByRole("alert")).toBeInViewport();
-  await logout.click();
+  await page.getByRole("button", { name: "ログアウト" }).click();
   const loginButton = page.getByRole("button", { name: "パスキーでログイン" });
   await expect(loginButton).toBeVisible();
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
