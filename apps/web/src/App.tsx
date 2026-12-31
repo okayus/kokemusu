@@ -439,7 +439,11 @@ function AuthedView(props: {
             onClick={() => {
               // A shared machine keeps no half-written 苔片 after logout — nor any set aside.
               clearDrafts();
-              void props.onLogout().catch((e) => setError(describeAuthError(e)));
+              void props.onLogout().catch((e) => {
+                setError(describeAuthError(e));
+                // The bar is sticky, the error is not: from down the page, go up to it.
+                window.scrollTo({ top: 0, behavior: "instant" });
+              });
             }}
           >
             ログアウト
