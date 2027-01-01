@@ -47,19 +47,22 @@ export async function issueSession(c: Context<Env>, userId: string): Promise<voi
 }
 
 // Logout. Deleting the row is what kills the JWT; clearing the cookie is
-// cosmetic. A missing/garbage token still clears the cookie and succeeds.
+// cosmetic. A missing/garbage token still clears the cookie and succeeds. A
+// failed delete throws with the cookie in place: only it names the row, so
+// trying again needs it.
 export async function revokeSession(c: Context<Env>): Promise<void> {
   const name = sessionCookieName(c);
   const token = getCookie(c, name);
   const secret = getSessionSecret(c.env);
   if (token && secret) {
+    let payload: SessionPayload | undefined;
     try {
-      const payload = (await verify(token, secret, "HS256")) as SessionPayload;
-      if (payload.aud === AUD) {
-        await createDb(c.env.DB).delete(session).where(eq(session.id, payload.sid));
-      }
+      payload = (await verify(token, secret, "HS256")) as SessionPayload;
     } catch {
       // invalid token: nothing to revoke
+    }
+    if (payload?.aud === AUD) {
+      await createDb(c.env.DB).delete(session).where(eq(session.id, payload.sid));
     }
   }
   clearCookie(c, name);
