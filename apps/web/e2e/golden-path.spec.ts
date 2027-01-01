@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { E2E_INITIAL_REGISTRATION_TOKEN } from "./env";
-import { eraOf, shiftDay, shortDay, slashed } from "./helpers/day";
+import { eraOf, postedOn, shiftDay, slashed } from "./helpers/day";
 import { queryRows } from "./helpers/db";
 import { fillTags, tagChips } from "./helpers/tags";
 import { enableVirtualAuthenticator } from "./helpers/webauthn";
@@ -471,7 +471,9 @@ test("register → post → today's moss darkens → reload → logout → login
   await expect(periodChip).toHaveText(`${slashed(yesterday)} ×`);
   await expect(timeline.getByText(body, { exact: true })).toBeVisible();
   await expect(survivorCard.locator(".post-days")).toHaveText(slashed(yesterday));
-  await expect(survivorCard.locator(".post-posted")).toHaveText(`${shortDay(todayKey)} に積む`);
+  await expect(survivorCard.locator(".post-posted")).toHaveText(
+    `${postedOn(todayKey, yesterday)} に積む`,
+  );
   await expect(survivorCard.locator(".post-meta")).not.toContainText(":");
 
   // … and an inverted range never leaves the browser: 開始日 after 終了日 is
@@ -688,7 +690,9 @@ test("register → post → today's moss darkens → reload → logout → login
   const pastCard = timeline.locator("li.post", { hasText: "昨日の苔片" });
   await expect(pastCard).toBeVisible();
   await expect(pastCard.locator(".post-days")).toHaveText(slashed(yesterday));
-  await expect(pastCard.locator(".post-posted")).toHaveText(`${shortDay(todayKey)} に積む`);
+  await expect(pastCard.locator(".post-posted")).toHaveText(
+    `${postedOn(todayKey, yesterday)} に積む`,
+  );
   await expect(pastCard.locator(".post-meta")).not.toContainText(":");
   const stackedPast = (await (await page.request.get("/api/stats/heatmap")).json()) as HeatmapWire;
   expect(stackedPast.days.find((d) => d.day === yesterday)?.count).toBe(2);
@@ -763,7 +767,9 @@ test("register → post → today's moss darkens → reload → logout → login
   await expect(spanCard.locator(".post-days")).toHaveText(
     `${slashed(yesterday)} 〜 ${slashed(todayKey)} · 厚み 100%`,
   );
-  await expect(spanCard.locator(".post-posted")).toHaveText(`${shortDay(todayKey)} に積む`);
+  await expect(spanCard.locator(".post-posted")).toHaveText(
+    `${postedOn(todayKey, todayKey)} に積む`,
+  );
   const todaysPosts = (await (
     await page.request.get("/api/posts", { params: { from: todayKey, to: todayKey } })
   ).json()) as PostsWire;
