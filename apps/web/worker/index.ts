@@ -82,7 +82,10 @@ app.route("/", mcpRoutes);
 // enters the Worker, so unmatched paths must be handed back to the Assets
 // binding explicitly (which then applies `not_found_handling`).
 app.notFound(async (c) => {
-  const res = await c.env.ASSETS.fetch(c.req.raw);
+  // Without the body, which Assets never reads: workerd (as of 1.20261217) records
+  // an uncaught exception when the answer goes out before a body has been passed on.
+  const { url, method, headers, redirect } = c.req.raw;
+  const res = await c.env.ASSETS.fetch(url, { method, headers, redirect });
   return new Response(res.body, res);
 });
 
