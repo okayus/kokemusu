@@ -262,7 +262,7 @@ export const authRoutes = new Hono<Env>()
         await db.delete(user).where(eq(user.id, state.uid));
         return fail(c, "invite_invalid");
       }
-      await issueSession(c, state.uid);
+      await issueSession(c, info.credential.id);
       return c.json({ id: state.uid, displayName: state.displayName, operator: false }, 201);
     }
 
@@ -279,7 +279,7 @@ export const authRoutes = new Hono<Env>()
       ]);
     }
 
-    await issueSession(c, userId);
+    await issueSession(c, info.credential.id);
     return c.json(
       { id: userId, displayName: existing?.displayName ?? state.displayName, operator: true },
       201,
@@ -341,7 +341,9 @@ export const authRoutes = new Hono<Env>()
       .update(credential)
       .set({ counter: newCounter, lastUsedAt: Date.now() })
       .where(eq(credential.id, row.cred.id));
-    await issueSession(c, row.cred.userId);
+    if (!(await issueSession(c, row.cred.id))) {
+      return fail(c, "not_found", "Credential not registered");
+    }
     return c.json({
       id: row.cred.userId,
       displayName: row.displayName,

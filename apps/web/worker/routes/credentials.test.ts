@@ -1,9 +1,12 @@
+import { Hono } from "hono";
 import { sign } from "hono/jwt";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDb } from "../db";
 import { credential, session, user } from "../db/schema";
 import { app } from "../index";
+import { issueSession } from "../middleware/session";
 import { memoryD1, TEST_ORIGIN, TEST_SECRET, testEnv } from "../test-support";
+import type { Env } from "../types";
 
 // Who is still signed in after DELETE /api/auth/credentials/:id. Two browsers
 // going through it on a real D1 are e2e/passkey-removal.spec.ts.
@@ -129,4 +132,25 @@ describe("removing a passkey", () => {
       expect(held("operator")).toEqual({ passkeys: ["operator-here"], sessions: ["operator-here"] });
     },
   );
+});
+
+describe("a login that finishes after its passkey is removed", () => {
+  it("signs nobody in, where one with a passkey still there does", async () => {
+    const { DB, held } = await twoGardens();
+    const finish = async (passkey: string) => {
+      const login = new Hono<Env>().post("/", async (c) => c.json(await issueSession(c, passkey)));
+      const res = await login.request("/", { method: "POST" }, testEnv({ DB }));
+      return { issued: await res.json(), cookie: res.headers.get("Set-Cookie") };
+    };
+    expect(await finish("removed")).toEqual({ issued: false, cookie: null });
+    expect(held("operator")).toEqual(whole("operator"));
+    expect(held("guest")).toEqual(whole("guest"));
+
+    expect(await finish("guest-lost")).toEqual({
+      issued: true,
+      cookie: expect.stringMatching(/^session=/),
+    });
+    expect(held("operator")).toEqual(whole("operator"));
+    expect(held("guest").sessions).toHaveLength(whole("guest").sessions.length + 1);
+  });
 });
