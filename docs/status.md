@@ -6,7 +6,7 @@
 
 ## フェーズ
 
-**Phase 2 — #95 まで本番稼働（招待 ADR-0011、Worker の身元 ADR-0012、エージェントの許可 ADR-0013）。** 次は エクスポート。回帰検知は `pnpm e2e`、目視は使い捨て spec。
+**Phase 2 — #98 まで本番稼働（招待 ADR-0011、Worker の身元 ADR-0012、エージェントの許可 ADR-0013）。** 次は エクスポート。回帰検知は `pnpm e2e`、目視は使い捨て spec。
 
 ## 次の 3 手
 
@@ -18,8 +18,8 @@
 
 ## 詰まり・人手待ち
 
+- **#97 の本番確認（人手）**: Cloudflare のダッシュボードで Worker `kokemusu` の Issues が有効か（この設定の書き込みに失敗しても、deploy は成功になる）→ `Authorization` か `Cookie` の付いた要求で最初に立った Issue で、その値が伏せられているか（見えていたときの対処は #97 のコメント）。
 - **#95 の接続確認（人手）**: `claude mcp login kokemusu` → エラー画面の URL を 10 分以内に端末へ貼る（claude は jail の中で、ブラウザから `localhost` に届かない）→ 読めるか → Workers Logs で `/mcp` の CPU 時間（Free は 10 ms）→ 許可を取り消して読めなくなるか。
-- **#93 の実地確認（人手）**: 本物の Worker の `GET /api/auth/me` が 200 か（senders.md）。
 - **#64 の実機確認（人手）**: iPhone の Chrome で Markdown の文字と幅、長いコードブロックの横スクロール。
 - **#80 の初回確認（人手）**: `wrangler tail` で毎時の `[cron] swept expired sessions: N`。
 - **skill の更新（人手）**: `modern-web-guidance` が 2026_09_04 版で古い。
