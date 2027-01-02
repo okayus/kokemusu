@@ -3,6 +3,8 @@
 1 行 = 1 節目（PR の merge・ADR・人手作業の完了・本番の状態変化）。`- YYYY-MM-DD 何を（#PR / ADR / skill）`。
 自動ロードはされない。必要なら `head -20 docs/log.md`。作業中の試行錯誤は書かない（git log と PR にある）。
 
+- 2027-01-02 パスキーを消したら、操作中のブラウザのほかは、その庭のログインをすべて切る（#100。前は `session` の行が残り、パスキーを消した端末が庭を読み書きし続けられた）。本番の `/health`・`/` の 200、未認証の `GET /api/auth/me`・`/mcp` の 401、確認画面の新しい文が配られていることは確認済み。本番でパスキーを消しての確認はしていない。
+- 2027-01-02 Worker `kokemusu` に誤って入っていた secret `KOKEMUSU_PAT` を消す（送り側の mazuoboeru は 2026-12-31 から OIDC トークンで送っていて、mazuoboeru の Worker からも消した）。
 - 2027-01-01 Cloudflare の Issues を設定ファイルで有効にし、wrangler を 4.177.0、`@cloudflare/vite-plugin` を 1.72.4 に上げる（#97。外から誰でも起こせるのに Issues の条件に当たる 2 か所も直した）。本番の `/health`・`/` の 200 と、未認証の `GET /api/auth/me`・`/mcp` の 401 は確認済み、ダッシュボードで Issues が有効かは未確認。
 - 2027-01-01 ログアウトでセッションの行を消せなかったとき、成功と返さず、画面で失敗を伝える（#98。前は 200 を返し、セッションがサーバーで生きたままだった。失敗したら cookie を残すので、ログアウトをもう一度押せる）。
 - 2027-01-01 #93 の実地確認: 本物の Worker（mazuoboeru）の日次投稿（2026-12-31 の分）が、登録した身元の OIDC トークンで 00:15 JST に届いた。根拠は、ホストの app-check の `activity 1, arrived 1` と、送り側の main に PAT を使う経路が無いこと。`GET /api/auth/me` は呼んでいないが、`POST /api/posts` と同じ `requireAuth` で、同じトークンの検証を通る。
