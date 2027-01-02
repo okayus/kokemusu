@@ -18,5 +18,11 @@ export const eraOf = (first: string, last: string): string => {
   return a === b ? a : `${a} 〜 ${b}`;
 };
 
-/** `YYYY-MM-DD` → `M/D`, the card's 「M/D に積む」. */
-export const shortDay = (day: string): string => `${+day.slice(5, 7)}/${+day.slice(8, 10)}`;
+/**
+ * The day in a card's 「M/D に積む」: the one the 苔片 was written on, with its
+ * year — 「2027/1/1」 — when the last day the 苔片 is on falls in another.
+ */
+export const postedOn = (written: string, last: string): string => {
+  const day = `${+written.slice(5, 7)}/${+written.slice(8, 10)}`;
+  return written.slice(0, 4) === last.slice(0, 4) ? day : `${written.slice(0, 4)}/${day}`;
+};

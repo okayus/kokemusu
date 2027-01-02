@@ -514,7 +514,7 @@ function AuthedView(props: {
       />
       <details className="panel">
         <summary>パスキー（端末）</summary>
-        <DevicesSection />
+        <DevicesSection onSessionLost={props.onSessionLost} />
       </details>
       {/* What a 庭 can do depends on whose it is (ADR-0011): the 管理人's alone
           makes 招待 and PATs, registers 送り側 and gives 許可; a 招かれた庭 can
@@ -2112,26 +2112,39 @@ function LeaveSection(props: { gardenId: string; onLeft: () => void }) {
   );
 }
 
-function DevicesSection() {
+const nameOf = (device: CredentialSummary): string => device.deviceName ?? "名前のない端末";
+
+function DevicesSection(props: { onSessionLost: () => void }) {
   const [devices, setDevices] = useState<CredentialSummary[] | null>(null);
   // The passkey waiting in the confirm dialog, which is mounted only then.
   const [removing, setRemoving] = useState<CredentialSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hintRef = useRef<HTMLParagraphElement | null>(null);
+
+  const { onSessionLost } = props;
+  const fault = useCallback(
+    (e: unknown, failed = "") => {
+      if (isApiError(e) && e.status === 401) onSessionLost();
+      else setError(failed + describeAuthError(e));
+    },
+    [onSessionLost],
+  );
 
   const reload = useCallback(async () => {
     try {
       setDevices(await listCredentials());
     } catch (e) {
-      setError(describeAuthError(e));
+      fault(e);
     }
-  }, []);
+  }, [fault]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  const run = async (fn: () => Promise<unknown>): Promise<boolean> => {
+  /** `failed` opens the sentence about a failure; what went wrong follows it. */
+  const run = async (fn: () => Promise<unknown>, failed = ""): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
@@ -2139,7 +2152,9 @@ function DevicesSection() {
       await reload();
       return true;
     } catch (e) {
-      setError(describeAuthError(e));
+      fault(e, failed);
+      // It shows above the list, which a few 端末 make longer than a phone's screen.
+      hintRef.current?.scrollIntoView({ block: "center" });
       return false;
     } finally {
       setBusy(false);
@@ -2148,7 +2163,7 @@ function DevicesSection() {
 
   return (
     <>
-      <p className="hint">
+      <p className="hint" ref={hintRef}>
         端末を失くしても入れるよう、2 台以上の登録を推奨（パスワードは存在しない）。
       </p>
       {error && (
@@ -2163,7 +2178,7 @@ function DevicesSection() {
           {devices.map((d) => (
             <li key={d.id}>
               <div>
-                <strong>{d.deviceName ?? "名前のない端末"}</strong>
+                <strong>{nameOf(d)}</strong>
                 <span className="badge">{d.backedUp ? "同期" : "この端末のみ"}</span>
               </div>
               <p className="hint">
@@ -2185,14 +2200,18 @@ function DevicesSection() {
           labelId="confirm-remove-device"
           message={
             <>
-              <strong>「{removing.deviceName ?? "名前のない端末"}」のパスキーを削除します。</strong>
-              その端末のパスキーではログインできなくなります。
+              <strong>「{nameOf(removing)}」のパスキーを削除します。</strong>
+              このパスキーではログインできなくなります。ほかの端末とブラウザは、失くした端末も含めて、すべてログアウトします。このブラウザはログインしたままです。
             </>
           }
           action="削除する"
           onClose={(confirmed) => {
             setRemoving(null);
-            if (confirmed) void run(() => removeCredential(removing.id));
+            if (!confirmed) return;
+            void run(
+              () => removeCredential(removing.id),
+              `「${nameOf(removing)}」のパスキーを削除できませんでした。もう一度「削除」を押してください。理由: `,
+            );
           }}
         />
       )}

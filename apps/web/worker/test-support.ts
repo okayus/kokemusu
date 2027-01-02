@@ -1,3 +1,4 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { toBase64Url } from "./lib/base64url";
 import type { Bindings } from "./types";
 
@@ -13,8 +14,9 @@ type EnvOverrides = { [K in keyof Bindings]?: Bindings[K] | undefined };
 /**
  * Bindings for Node unit tests. DB and OAUTH_KV are absent on purpose — a test
  * that reaches D1 or KV must fail loudly here; DB-backed flows belong to e2e
- * (PR6) and the production verification, and a test that means to reach KV
- * brings its own (memoryKv). ASSETS is a stub SPA response for fallback tests.
+ * (PR6) and the production verification, and a test that means to reach one
+ * brings its own (memoryD1, memoryKv). ASSETS is a stub SPA response for
+ * fallback tests.
  */
 export function testEnv(overrides: EnvOverrides = {}): Bindings {
   const base: Bindings = {
@@ -60,6 +62,48 @@ export function memoryKv() {
       }),
   };
   return { kv: kv as unknown as KVNamespace, entries };
+}
+
+const migrations = import.meta.glob("../drizzle/*.sql", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+
+/**
+ * As much of D1 as drizzle calls, over Node's SQLite, with every migration
+ * applied. Like D1's own, `batch` is one transaction.
+ */
+export function memoryD1(): { DB: D1Database; sqlite: DatabaseSync } {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const [, sql] of Object.entries(migrations).sort(([a], [b]) => a.localeCompare(b))) {
+    sqlite.exec(sql);
+  }
+  type Bound = { sql: string; params: SQLInputValue[] };
+  const all = ({ sql, params }: Bound) => ({ results: sqlite.prepare(sql).all(...params) });
+  const prepare = (sql: string, params: SQLInputValue[] = []) => ({
+    sql,
+    params,
+    bind: (...bound: SQLInputValue[]) => prepare(sql, bound),
+    run: async () => all({ sql, params }),
+    raw: async () => {
+      const statement = sqlite.prepare(sql);
+      statement.setReturnArrays(true);
+      return statement.all(...params);
+    },
+  });
+  const batch = async (statements: Bound[]) => {
+    sqlite.exec("BEGIN");
+    try {
+      const results = statements.map(all);
+      sqlite.exec("COMMIT");
+      return results;
+    } catch (e) {
+      sqlite.exec("ROLLBACK");
+      throw e;
+    }
+  };
+  return { DB: { prepare, batch } as unknown as D1Database, sqlite };
 }
 
 /** What a request to the OAuth routes runs in: app.request gives none of its own. */

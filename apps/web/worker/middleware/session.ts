@@ -1,10 +1,10 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
 import { sign, verify } from "hono/jwt";
 import { createDb } from "../db";
-import { session, user } from "../db/schema";
+import { credential, session, user } from "../db/schema";
 import { clearCookie, cookieBase, sessionCookieName } from "../lib/cookies";
 import { fail } from "../lib/errors";
 import { getSessionSecret } from "../lib/secret";
@@ -33,17 +33,26 @@ async function writeSessionCookie(
 }
 
 // Called by register/verify and login/verify after the ceremony succeeded.
-// Callers must have checked getSessionSecret() already.
-export async function issueSession(c: Context<Env>, userId: string): Promise<void> {
+// Callers must have checked getSessionSecret() already. False, and nobody is
+// signed in, when the passkey is gone: its removal (DELETE /credentials/:id)
+// cut the sessions there were, and a login still under way must not add one.
+export async function issueSession(c: Context<Env>, credentialId: string): Promise<boolean> {
   const secret = getSessionSecret(c.env);
   if (!secret) throw new Error("issueSession called without SESSION_SECRET");
   const sid = crypto.randomUUID();
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
-  await createDb(c.env.DB)
+  const issued = await createDb(c.env.DB)
     .insert(session)
-    .values({ id: sid, userId, expiresAt, createdAt: now });
+    .select(
+      // Every column of `session`, in its order.
+      sql`select ${sid}, ${credential.userId}, ${expiresAt}, ${now} from ${credential}
+          where ${eq(credential.id, credentialId)}`,
+    )
+    .returning({ id: session.id });
+  if (issued.length === 0) return false;
   await writeSessionCookie(c, secret, sid, expiresAt);
+  return true;
 }
 
 // Logout. Deleting the row is what kills the JWT; clearing the cookie is
@@ -75,7 +84,7 @@ export async function revokeSession(c: Context<Env>): Promise<void> {
  * session_expired.
  */
 export type SessionResolution =
-  | { kind: "session"; userId: string; displayName: string; operator: boolean }
+  | { kind: "session"; sid: string; userId: string; displayName: string; operator: boolean }
   | { kind: "expired" }
   | { kind: "none" };
 
@@ -138,6 +147,7 @@ export async function resolveSession(c: Context<Env>): Promise<SessionResolution
 
   return {
     kind: "session",
+    sid: row.sid,
     userId: row.userId,
     displayName: row.displayName,
     operator: row.invitedAt === null,
@@ -151,6 +161,7 @@ export function sessionMiddleware() {
     if (resolved.kind === "none") return fail(c, "unauthorized");
     if (resolved.kind === "expired") return fail(c, "session_expired");
 
+    c.set("sessionId", resolved.sid);
     c.set("userId", resolved.userId);
     c.set("displayName", resolved.displayName);
     c.set("authMethod", "session");
